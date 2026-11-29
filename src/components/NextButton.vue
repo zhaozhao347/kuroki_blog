@@ -20,7 +20,7 @@
  *
  * ── 行为：翻到「下一页」（不再是「滚动一屏」）──
  * 用户要的是把站点当成一本册子来翻，顺序与导航一致：
- *     Home → Articles → Archive → About →（回到 Home）
+ *     Home → Articles → Archive → Talk → About → Projects →（回到 Home）
  *
  * ★ 必须用 vue-router 的 push，不能改 location：
  *   那会整页刷新（丢掉 Loader 的会话标记、Lenis 状态、路由过渡动画）。
@@ -33,8 +33,10 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 /** 翻页循环顺序 = 站点的主线阅读顺序，与导航一致。
- *  ★ 数据驱动而不是写死 if-else：加页面只改这一处。 */
-const FLOW = ['home', 'article-list', 'archive', 'about'] as const
+ *  ★ 数据驱动而不是写死 if-else：加页面只改这一处。
+ *  ★ 2026-11-29 补上 talk 与 projects —— 之前停在 4 项，
+ *    归档翻下一页会直接跳过关乎中间新增的「评论」（用户 m02498 报的 bug）。 */
+const FLOW = ['home', 'article-list', 'archive', 'talk', 'about', 'projects'] as const
 
 const route = useRoute()
 const router = useRouter()
