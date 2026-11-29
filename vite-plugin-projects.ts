@@ -60,7 +60,7 @@ const ASSET_DIR = 'content/projects/assets'
 /* ★ 把本集合的图片目录登记给引擎（通用作品图目录由引擎提供）。 */
 registerAssetDirs([ASSET_DIR, WORKS_DIR])
 
-const PROJECTS: CollectionSpec<ProjectMeta> = {
+export const PROJECTS: CollectionSpec<ProjectMeta> = {
   name: 'projects',
   label: '项目',
   dir: MD_DIR,

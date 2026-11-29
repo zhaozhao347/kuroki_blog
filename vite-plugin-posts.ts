@@ -68,7 +68,7 @@ function tally(values: string[]): { name: string; count: number }[] {
     .map(([name, count]) => ({ name, count }))
 }
 
-const POSTS: CollectionSpec<PostMeta> = {
+export const POSTS: CollectionSpec<PostMeta> = {
   name: 'posts',
   label: '文章',
   dir: MD_DIR,

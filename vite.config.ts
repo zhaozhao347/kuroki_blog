@@ -19,6 +19,9 @@ import pagesPlugin from './vite-plugin-pages.js'
    这个插件只在 **dev** 下把**同一份**实现挂成中间件，
    于是本地不部署 Cloudflare 也能听歌、也能看到计数器在涨。理由见文件头注释。 */
 import apiDevProxy from './plugins/vite-plugin-api-proxy.js'
+/* SEO：构建后生成 sitemap / robots / rss，并把每条路由预渲染成实体 HTML
+   （GitHub Pages 只有 index.html，深链接否则全是 404）。只在 build 生效。 */
+import seoPlugin from './vite-plugin-seo.js'
 
 /* 纯内网构建（`VITE_OFFLINE=1`，见 `deploy/local/`）时，index.html 里那两条
    `preconnect api.kuroki.top` / `dns-prefetch api.injahow.cn` 没有任何意义 ——
@@ -37,7 +40,7 @@ function offlineHints() {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue(), postsPlugin(), projectsPlugin(), pagesPlugin(), apiDevProxy(), offlineHints()],
+  plugins: [vue(), postsPlugin(), projectsPlugin(), pagesPlugin(), apiDevProxy(), offlineHints(), seoPlugin()],
 
   /* ★ `base` 决定资源路径前缀。
    *
@@ -49,6 +52,19 @@ export default defineConfig({
    *   所以开发体验完全不受影响。
    *   ★ 注意 Vite 要求 base 以 '/' 开头和结尾（'./' 是另一种相对写法）。 */
   base: process.env.BASE_PATH || '/',
+
+  build: {
+    /* ★ 不让小图内联成 data URI（默认 4 KB 以下会内联）。
+     *
+     *   两个理由：
+     *   1. `vite-plugin-seo.ts` 预渲染时要把正文图片换成**打包后的真实文件 URL**，
+     *      扫的是 `dist/assets/` 的文件名。内联成 data URI 就没有文件可匹配，
+     *      静态 HTML 里的 `<img src="xxx.png">` 会指向一个不存在的路径（实测两张图中招）。
+     *   2. data URI 会以 base64 塞进 JS chunk（体积 +33%），还无法单独缓存。
+     *
+     *   代价：多几个小请求 —— 对一个内容站不值得为省这点请求牺牲可索引性。 */
+    assetsInlineLimit: 0,
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

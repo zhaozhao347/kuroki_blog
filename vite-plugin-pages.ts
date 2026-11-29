@@ -139,7 +139,7 @@ function parseLinks(value: unknown, slug: string): PageLink[] {
   })
 }
 
-const PAGES: CollectionSpec<PageMeta> = {
+export const PAGES: CollectionSpec<PageMeta> = {
   name: 'pages',
   label: '页面',
   dir: MD_DIR,
