@@ -1105,6 +1105,11 @@ links:                                    # 可选：YAML 数组
 
 **站点统计卡**（`src/components/SiteStats.vue`，用户 m11554「about的头像卡的下面加一个一样的粘性组件」）：
 行集由用户 **m13084** 定：**文章 / 标签 / 总字数 / 浏览量**（「分类 / 运行天数 / 最后活动」三行已删）。
+**2026-11-30 加第 4 行「评论」**（在「总字数」与「浏览量」之间，用户「站点统计那个看板加个评论数统计」）：
+数据来自 Worker 的 `/talk/comments?limit=1` 的 `total`（GitHub Issues 的评论总数），前端封装成
+`src/composables/talk.ts` 的 `fetchCommentCount()` —— ★ 带 `limit=1`，Worker 只回一条，`total` 仍是完整计数，
+别为了数个数把 30 条连头像 URL 一起拉下来；请求失败/未配置一律显示 `—`，且**不阻塞浏览量那一行**
+（两者各自 `void (async () => …)()`，互不等待）。
 
 - **四行里三行由内容推导，不需要后端**：`src/posts.ts` 的 `siteStats` = `{ posts, tags, words }`
   （`posts` = `postTotal`；`tags` = `allTags.length`；`words` = `totalWords` = 逐篇 `words` 求和）。

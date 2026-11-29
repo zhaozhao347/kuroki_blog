@@ -239,6 +239,18 @@ async function fetchComments(cursor: string | null): Promise<TalkPage> {
   return request<TalkPage>(`/talk/comments?${query.toString()}`)
 }
 
+/**
+ * 只要一个总数（「关于」页统计卡用）。
+ *
+ * ★ 带 `limit=1`：Worker 那边 `limit` 只影响 `items` 的长度，`total` 仍是**完整计数**，
+ *   所以拿一条就够了 —— 不要为了计数把 30 条连同头像 URL 一起拉下来。
+ * ★ 出错就往外抛，由调用方决定显示 `—`（统计卡不应该因为评论挂了整块不显示）。
+ */
+export async function fetchCommentCount(): Promise<number> {
+  const page = await request<TalkPage>('/talk/comments?limit=1')
+  return page.total
+}
+
 async function createComment(body: string): Promise<TalkComment> {
   const data = await request<{ comment: TalkComment }>('/talk/comments', {
     method: 'POST',
