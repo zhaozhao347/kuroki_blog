@@ -40,12 +40,12 @@
  * ★ z-index 3 与 `.hero-contain` 同层，但 DOM 顺序在后面 ⇒ 画在文字之上。
  *   不要为了「压在 B 上面」去调成 4+：那会盖住液态玻璃转场（55）。
  */
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { useLyrics } from '@/composables/lyrics'
 import { lyricLoader } from '@/lyrics'
 import { current, status } from '@/composables/player'
-import { atomizeText, glyphVars, LONG_ATOM } from '@/composables/floatText'
+import { atomizeText, glyphVars, LONG_ATOM, setLyricTarget } from '@/composables/floatText'
 
 const { lines, index } = useLyrics()
 
@@ -76,37 +76,92 @@ type Piece =
  *   （`white-space: nowrap`），否则逐字内联块会让英文在词中间断行。
  * ★ `n` 从 `lineIndex * 7` 起：每句错开相位，换句时不会整句同时呼吸。
  */
-const rendered = computed(() =>
-  lines.value.map((line, li) => {
-    let n = li * 7
-    /** 取一个字的「身份」：序号只在这里前进，key 与变量同源 */
-    const take = (): { key: string; style: Record<string, string> } => {
-      const key = `g${n}`
-      const style = glyphVars(n)
-      n += 1
-      return { key, style }
+/**
+ * ★★ 只渲染「当前句前后各两句」这 5 句（2026-11-30，用户「歌词还是有卡顿」）。
+ *
+ *   原来是把整首歌三十多句全部挂在 DOM 里、每句都带一层大半径 `text-shadow`：
+ *   ① 点播放那一刻要一次性切三十多句的逐字 span，实测 main thread 上有一次 944ms 的
+ *      long task；② 浮水的共享变量写在 `.lyric-stage` 上，每 16ms 写一次会让
+ *      **整个子树**（30+ 句、上千个盒子）重新算样式。
+ *
+ *   现在只留 5 个节点（`above / prev / now / next / below`），并用 `:key="lines[i].t"`
+ *   绑定到句子本身 —— index 前进一格时，原来是 next 的那个 DOM 节点会被 Vue 原样复用成
+ *   now，位移/缩放由 CSS 过渡接着跑，观感与「全都挂着」完全一致；被移出窗口的那句本来
+ *   就已经是 `opacity: 0` 的 above/below，删掉看不出跳变。
+ *
+ * ★ 逐字结果按句缓存（`renderLine`）：模板里只访问窗口内的 5 句，其余句子永远不切。
+ */
+interface RenderedLine {
+  t: number
+  text: string
+  pieces: Piece[]
+}
+
+const cache = new Map<number, RenderedLine>()
+watch(lines, () => cache.clear())
+
+function renderLine(li: number): RenderedLine {
+  const hit = cache.get(li)
+  if (hit) return hit
+
+  const line = lines.value[li]
+  let n = li * 7
+  /** 取一个字的「身份」：序号只在这里前进，key 与变量同源 */
+  const take = (): { key: string; style: Record<string, string> } => {
+    const key = `g${n}`
+    const style = glyphVars(n)
+    n += 1
+    return { key, style }
+  }
+  const pieces: Piece[] = []
+  for (const atom of atomizeText(line.text)) {
+    if (atom.kind === 'space') {
+      pieces.push({ kind: 'space', text: atom.text, key: `s${pieces.length}` })
+      continue
     }
-    const pieces: Piece[] = []
-    for (const atom of atomizeText(line.text)) {
-      if (atom.kind === 'space') {
-        pieces.push({ kind: 'space', text: atom.text, key: `s${pieces.length}` })
-        continue
-      }
-      const chars = Array.from(atom.text)
-      if (atom.kind === 'word' && chars.length <= LONG_ATOM) {
-        pieces.push({
-          kind: 'word',
-          key: `w${pieces.length}`,
-          chars: chars.map((ch) => ({ text: ch, ...take() })),
-        })
-      } else {
-        /* 超长 token（裸链接之类）逐字拆，保证还有断行机会 */
-        for (const ch of chars) pieces.push({ kind: 'char', text: ch, ...take() })
-      }
+    const chars = Array.from(atom.text)
+    if (atom.kind === 'word' && chars.length <= LONG_ATOM) {
+      pieces.push({
+        kind: 'word',
+        key: `w${pieces.length}`,
+        chars: chars.map((ch) => ({ text: ch, ...take() })),
+      })
+    } else {
+      /* 超长 token（裸链接之类）逐字拆，保证还有断行机会 */
+      for (const ch of chars) pieces.push({ kind: 'char', text: ch, ...take() })
     }
-    return { t: line.t, text: line.text, pieces }
-  }),
-)
+  }
+  const out = { t: line.t, text: line.text, pieces }
+  cache.set(li, out)
+  return out
+}
+
+/**
+ * 浮水变量只写到「当前句」这一个 <p> 上（见 floatText 的 setLyricTarget 注释）。
+ * 换句、换歌、图层重挂载时都要重新指一次；目标被 Vue 换掉后 floatText 那边会用
+ * isConnected 挡住，不会写到废弃节点。
+ */
+const stageEl = ref<HTMLElement | null>(null)
+
+function syncFloatTarget(): void {
+  const el = stageEl.value?.querySelector<HTMLElement>('.lyric-line[data-slot="now"]') ?? null
+  setLyricTarget(el)
+}
+
+watch([index, lines, stageEl], () => void nextTick(syncFloatTarget))
+onMounted(() => void nextTick(syncFloatTarget))
+onBeforeUnmount(() => setLyricTarget(null))
+
+/** 窗口内要渲染的下标（含窗口外的边界裁剪） */
+const windowIndices = computed(() => {
+  const total = lines.value.length
+  const out: number[] = []
+  for (let d = -2; d <= 2; d += 1) {
+    const i = index.value + d
+    if (i >= 0 && i < total) out.push(i)
+  }
+  return out
+})
 
 /** 这首歌到底有没有词（有 lrc 文件才算） */
 const hasLines = computed(() => lines.value.length > 0)
@@ -168,40 +223,39 @@ function slotOf(i: number): Slot {
 
 <template>
   <!-- 纯装饰层：逐句更新对读屏是噪音，整块 aria-hidden -->
-  <!-- data-no-float：这一层**自己**在渲染逐字 span（见 script 的 `rendered`）。
+  <!-- data-no-float：这一层**自己**在渲染逐字 span（见 script 的 `renderLine`）。
        如果放任 floatText 的 walker 再进来，它会把每个 `.fchar` 里的那个字**再拆一层**
        （父子两层变换叠加）。所以整块对 walker 豁免；浮水效果靠 `.fchar` 类 + 继承下来的
        `--float-*` 变量在这里照常生效。 -->
   <div
     v-if="visible"
+    ref="stageEl"
     class="lyric-stage"
     :class="{ 'is-instant': instant }"
     data-no-float
     aria-hidden="true"
   >
-    <!-- 逐字渲染：每个 `span.fchar` 都带一套浮水身份变量（见 script 里 `rendered` 的注释），
+    <!-- 逐字渲染：每个 `span.fchar` 都带一套浮水身份变量（见 script 里 `renderLine` 的注释），
          播放中由 `.hero[data-float='on']` 那段 CSS 驱动（§5.18）。 -->
-    <!-- ★★ 只有「当前句」逐字浮动，上一句 / 下一句是**纯文本、完全静止**（用户 m02634
-         「上一句下一句不要用浮动，固定住」）。
-         · 静止的句子不进 `.fchar` ⇒ 保留 kerning / 连字，排版是字体原本的样子；
-         · 槽位切到 `now` 的那一帧才换成逐字 span —— 过渡挂在 `<p>` 上，
-           内部结构变化不会重启动画；
-         · 每帧变化的仍然只有 hero 上那三个共享变量，所以「只有一句在动」也更省。 -->
-    <p v-for="(line, i) in rendered" :key="line.t" class="lyric-line" :data-slot="slotOf(i)">
-      <template v-if="slotOf(i) === 'now'">
-        <template v-for="piece in line.pieces" :key="piece.key">
-          <span v-if="piece.kind === 'word'" class="fword">
-            <span v-for="glyph in piece.chars" :key="glyph.key" class="fchar" :style="glyph.style">{{
-              glyph.text
-            }}</span>
-          </span>
-          <span v-else-if="piece.kind === 'char'" class="fchar" :style="piece.style">{{
-            piece.text
+    <!-- ★★ 每一句都按同一套逐字结构排版（2026-11-30）。
+         以前只有 `[data-slot='now']` 才换成 `.fchar`、其余是纯文本，换来的是
+         「换句那一帧内部结构变化」：atomize 之后的 inline-block 会关掉 kerning / 连字，
+         行宽因此变几像素，居中的句子会横向轻跳一下 —— 用户说的「卡顿」有这一份。
+         现在结构恒定，换句只改 `data-slot`（纯样式属性），不重建子节点。
+         ★ 上下两句仍然**完全静止**（用户 m02634）：浮水变量只写到当前句那个 `<p>` 上，
+           兄弟节点继承不到 `--float-k`（默认 0），所以它们的 translate/rotate/scale 恒为 0。 -->
+    <p v-for="i in windowIndices" :key="lines[i].t" class="lyric-line" :data-slot="slotOf(i)">
+      <template v-for="piece in renderLine(i).pieces" :key="piece.key">
+        <span v-if="piece.kind === 'word'" class="fword">
+          <span v-for="glyph in piece.chars" :key="glyph.key" class="fchar" :style="glyph.style">{{
+            glyph.text
           }}</span>
-          <template v-else>{{ piece.text }}</template>
-        </template>
+        </span>
+        <span v-else-if="piece.kind === 'char'" class="fchar" :style="piece.style">{{
+          piece.text
+        }}</span>
+        <template v-else>{{ piece.text }}</template>
       </template>
-      <template v-else>{{ line.text }}</template>
     </p>
 
     <!-- 没有歌词的曲目（网易云只给了作曲人行的那首）：层不消失，改为报「这里没有词」。

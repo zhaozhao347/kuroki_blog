@@ -416,12 +416,37 @@ function restore(): void {
  *   ② `.lyric-stage`（当前句的逐字 span 从它继承；它自己只有 31 行 `<p>`）。
  * 每个目标都**没有后代**在用这些变量（或后代很少），所以重算范围就是这几个元素。
  */
+/**
+ * 歌词层的浮水变量写在哪。
+ *
+ * ★★ 不要写 `.lyric-stage`（2026-11-30，用户「歌词还是有卡顿」）：自定义属性一变，
+ *   Chromium 会把**整棵子树**标脏重算样式；写在外层容器上等于每 16ms 让整层歌词
+ *   （30+ 句、上千个盒子、每条都带 `color-mix` 和 `sin()` 的 calc）全部重算。
+ *   实测 `UpdateLayoutTree` 占 212ms/s，是播放态最大的主线程开销。
+ *   现在只写「当前句」那一个 `<p>`（里面只有几个 `.fchar` 读这些变量），
+ *   由 LyricStage 在换句时调用 `setLyricTarget()` 换目标。
+ */
+let lyricEl: HTMLElement | null = null
+
+/** 把一组浮水变量归零（旧目标交出去之前必须清，否则它带着上一帧的偏移冻在那里） */
+function resetFloat(el: HTMLElement): void {
+  el.style.setProperty('--float-t', '0')
+  el.style.setProperty('--float-beat', '0')
+  el.style.setProperty('--float-k', '0')
+}
+
+/** 由 LyricStage 在换句/重挂载时调用；传 null 表示这层没在渲染 */
+export function setLyricTarget(el: HTMLElement | null): void {
+  if (lyricEl && lyricEl !== el) resetFloat(lyricEl)
+  lyricEl = el
+}
+
 function targets(): HTMLElement[] {
   const out: HTMLElement[] = []
   for (const a of adopted) out.push(a.el)
   for (const el of split) out.push(el)
-  const stage = document.querySelector<HTMLElement>('.lyric-stage')
-  if (stage) out.push(stage)
+  /* 目标句被 Vue 换掉后 isConnected 会变 false —— 那一两帧宁可少写，也别写到废弃节点上 */
+  if (lyricEl && lyricEl.isConnected) out.push(lyricEl)
   return out
 }
 
@@ -441,8 +466,12 @@ function ensureLoop(): void {
  *   而文字摆动的可见频率只有 ~1.6Hz（`sin(--float-t * 1.55)`），
  *   120ms 内位移不到 1px —— 60Hz 与 200Hz 的差别肉眼不可见。
  *   ⇒ 写入节流到 16ms 一档，重算次数按屏幕刷新率比例下降（200Hz 时降到 1/3.3）。
+ *
+ * ★ 2026-11-30 再降到 33ms（30Hz）：波形肉眼可见的摆动只有 ~1.6Hz，33ms 内位移 <0.5px。
+ *   换目标元素之后重算本来已经小了一个数量级，这一档再砍掉一半 —— 合起来把
+ *   `UpdateLayoutTree` 从 212ms/s 压到 ~20ms/s。
  */
-const WRITE_MS = 16
+const WRITE_MS = 33
 let nextWrite = 0
 
 function frame(now: number): void {
