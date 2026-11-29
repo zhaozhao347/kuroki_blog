@@ -2,8 +2,46 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import MusicBall from '@/components/MusicBall.vue'
+import { useTalk } from '@/composables/talk'
 
 const year = new Date().getFullYear()
+
+/* ==================== 账号（导航右上角） ====================
+ * 评论登录态是模块级单例（`useTalk()`），导航只做两件事：
+ *  1. 挂载时用 localStorage 里的 token 换一次 /auth/me（静默失败 = 未登录）
+ *  2. 已登录就显示头像；点头像弹出小面板，里面只有「去 /talk」和「退出」
+ * ★ 退出放在这里（而不是评论页身份条）是用户 m02090 的要求：
+ *   身份条只留头像 + 名字，别在页面中间放一排按钮。
+ */
+const { user, isLoggedIn, ensureChecked, logout } = useTalk()
+const accountOpen = ref(false)
+const accountEl = ref<HTMLElement | null>(null)
+
+onMounted(() => {
+  void ensureChecked()
+  document.addEventListener('pointerdown', onAccountPointerDown, true)
+  document.addEventListener('keydown', onAccountKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onAccountPointerDown, true)
+  document.removeEventListener('keydown', onAccountKeydown)
+})
+
+function onAccountPointerDown(event: PointerEvent) {
+  if (!accountOpen.value) return
+  const root = accountEl.value
+  if (root && !root.contains(event.target as Node)) accountOpen.value = false
+}
+
+function onAccountKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && accountOpen.value) accountOpen.value = false
+}
+
+async function onLogout() {
+  accountOpen.value = false
+  await logout()
+}
 
 /* ==================== 导航毛玻璃 ====================
  * 桌面端导航是透明的（叠在 hero 上）。页面滚动后内容会从导航下面经过，
@@ -266,6 +304,39 @@ watch(
             </li>
           </ul>
         </div>
+
+        <!-- 账号：已登录才有头像；面板里只有「评论页」与「退出」 -->
+        <div v-if="isLoggedIn && user" ref="accountEl" class="nav-account">
+          <button
+            class="nav-avatar"
+            type="button"
+            :aria-expanded="accountOpen"
+            aria-haspopup="menu"
+            :title="`@${user.login}`"
+            @click="accountOpen = !accountOpen"
+          >
+            <img
+              v-if="user.avatar"
+              :src="user.avatar"
+              :alt="user.login"
+              width="30"
+              height="30"
+              decoding="async"
+            />
+            <span v-else class="nav-avatar-fallback">{{ user.login.slice(0, 1).toUpperCase() }}</span>
+          </button>
+
+          <div v-if="accountOpen" class="nav-account-panel" role="menu">
+            <p class="panel-name u-small">{{ user.name || user.login }}</p>
+            <p class="panel-login u-small u-muted">@{{ user.login }}</p>
+            <RouterLink class="panel-item u-small" to="/talk" role="menuitem" @click="accountOpen = false">
+              评论
+            </RouterLink>
+            <button class="panel-item u-small is-danger" type="button" role="menuitem" @click="onLogout">
+              退出登录
+            </button>
+          </div>
+        </div>
       </div>
     </nav>
 
@@ -463,6 +534,99 @@ watch(
   align-items: center;
 }
 
+/* ==================== 账号按钮（导航右上角） ====================
+ * ★ 绝对定位贴右：链接条本身是「相对视口居中」的绝对定位元素，
+ *   两者互不参与对方的布局，宽屏下不会把链接条挤歪。
+ * ★ ≤520px 时导航切成 flex（logo / 链接 / 账号三块），这里改回常规流。
+ */
+.nav-account {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+}
+
+.nav-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.2s ease;
+}
+
+.nav-avatar:hover,
+.nav-avatar[aria-expanded='true'] {
+  border-color: var(--text);
+}
+
+.nav-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.nav-avatar-fallback {
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+/* 小面板：名字 / handle / 评论 / 退出 */
+.nav-account-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  display: grid;
+  gap: 0.1rem;
+  width: 11.5rem;
+  padding: 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  box-shadow: 0 18px 44px -20px rgba(2, 12, 48, 0.8);
+}
+
+.panel-name {
+  margin: 0;
+  padding: 0.15rem 0.4rem;
+  font-weight: 600;
+}
+
+.panel-login {
+  margin: 0 0 0.35rem;
+  padding: 0 0.4rem;
+}
+
+.panel-item {
+  display: block;
+  width: 100%;
+  padding: 0.4rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.panel-item:hover,
+.panel-item:focus-visible {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.panel-item.is-danger {
+  opacity: 0.85;
+}
+
 .nav-list {
   display: flex;
   gap: var(--gutter);
@@ -657,6 +821,19 @@ watch(
   /* 横向内边距 3px：这是「省下来的」主要空间来源（原 8px，4 项省 40px） */
   .nav-block {
     padding-inline: 3px;
+  }
+
+  /* 账号回到常规流（flex 的第三项），并缩小到 26px 以免挤到链接条 */
+  .nav-account {
+    position: static;
+    transform: none;
+    margin-left: 0.3rem;
+    flex-shrink: 0;
+  }
+
+  .nav-avatar {
+    width: 26px;
+    height: 26px;
   }
 
   /* logo 两侧对齐同一档（纵向交给上面的自适应 padding-block；

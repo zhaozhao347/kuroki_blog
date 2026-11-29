@@ -28,7 +28,6 @@ const {
   completeLogin,
   fetchStatus,
   loginWithGitHub,
-  logout,
   fetchComments,
   createComment,
   deleteComment,
@@ -160,14 +159,14 @@ async function removeComment(comment: TalkComment) {
   }
 }
 
-async function doLogout() {
-  await logout()
-  notice.value = '已退出登录'
-}
-
 /* ───────────── 时间 ───────────── */
 function pad(n: number) {
   return String(n).padStart(2, '0')
+}
+
+/** 没有头像时取 login 首字母（GitHub 头像挂了 / mock 账号都会走到这里） */
+function initial(login: string | undefined): string {
+  return (login || '?').slice(0, 1)
 }
 
 function formatTime(iso: string) {
@@ -184,7 +183,13 @@ function formatTime(iso: string) {
 
 onMounted(async () => {
   const justLoggedIn = await completeLogin()
-  if (justLoggedIn) notice.value = '已用 GitHub 登录'
+  if (justLoggedIn) {
+    notice.value = '已用 GitHub 登录'
+    /* 登录提示只是「刚才发生了什么」的确认，不该一直占着一行 */
+    window.setTimeout(() => {
+      if (notice.value === '已用 GitHub 登录') notice.value = ''
+    }, 6000)
+  }
   await ensureChecked()
   try {
     await fetchStatus()
@@ -255,32 +260,12 @@ onBeforeUnmount(stopObserving)
       </p>
     </section>
 
-    <!-- ───────── 已登录：身份条 ───────── -->
+    <!-- ───────── 已登录：只留头像 + 名字（退出/主页链接挪到导航右上角的账号面板） ───────── -->
     <section v-else class="who" aria-label="当前账号">
-      <div class="who-main">
-        <img v-if="user?.avatar" class="who-avatar" :src="user.avatar" :alt="user.login" width="36" height="36" />
-        <a
-          class="who-name u-h4"
-          :href="`https://github.com/${user?.login}`"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {{ user?.name || user?.login }}
-        </a>
-        <span class="who-login u-small u-muted">@{{ user?.login }}</span>
-      </div>
-      <div class="who-actions">
-        <a
-          class="btn u-small"
-          :href="`https://github.com/${status?.repo}/issues/${status?.issue}`"
-          target="_blank"
-          rel="noopener noreferrer"
-          v-if="status?.repo"
-        >
-          在 GitHub 上看
-        </a>
-        <button class="btn u-small" type="button" @click="doLogout">退出</button>
-      </div>
+      <img v-if="user?.avatar" class="who-avatar" :src="user.avatar" :alt="user.login" width="36" height="36" />
+      <span v-else class="who-avatar who-initial" aria-hidden="true">{{ initial(user?.login) }}</span>
+      <span class="who-name u-h4">{{ user?.name || user?.login }}</span>
+      <span class="who-login u-small u-muted">@{{ user?.login }}</span>
     </section>
 
     <!-- ───────── 评论框 ───────── -->
@@ -311,6 +296,7 @@ onBeforeUnmount(stopObserving)
             loading="lazy"
             decoding="async"
           />
+          <span v-else class="item-avatar item-initial" aria-hidden="true">{{ initial(comment.login) }}</span>
           <a
             class="item-name"
             :href="comment.url"
@@ -457,7 +443,7 @@ onBeforeUnmount(stopObserving)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 0.75rem 1.25rem;
   padding: 0.8rem 1.1rem;
   border: 1px solid var(--talk-edge);
@@ -475,6 +461,25 @@ onBeforeUnmount(stopObserving)
 .who-avatar {
   border-radius: 50%;
   flex: none;
+}
+
+/* 没有头像时（mock 账号 / 头像挂了）用 login 首字母兜住，别让整行塌掉 */
+.who-initial,
+.item-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+  color: var(--text);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+.who-initial {
+  width: 36px;
+  height: 36px;
+  font-size: 0.95rem;
 }
 
 .who-name {
@@ -529,6 +534,12 @@ onBeforeUnmount(stopObserving)
   align-self: center;
   flex: none;
   border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+}
+
+.item-initial {
+  width: 40px;
+  height: 40px;
+  font-size: 1rem;
 }
 
 .item-name {
