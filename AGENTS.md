@@ -1263,6 +1263,21 @@ links:                                    # 可选：YAML 数组
 ★ 实测复测（`.tmp-boot2.mjs`）：`warm 1217→1715 ms`，那 194ms 的 longtask 落在 **1273–1467**（窗口内），
 窗口结束后的飞行+淡出（1715→3215）**没有一帧超过 70ms**。
 
+★★ **水彩的性能开关（2026-11-30，用户 m02866「水墨组件太卡」）** —— 全在 `WaterBody.vue` 顶部：
+
+| 开关 | 值 | 为什么 |
+| --- | --- | --- |
+| `BUFFER_MAX_PX` | `700_000` | 覆盖 `simulation.scaleByPixelRatio`，把 canvas **绘制缓冲**压到 ≈70 万像素。原来是「DPR 上限 1」，1440 屏 1913×540 = 1.03M、2K/4K 能到 2~4M —— 显示那一趟是逐像素后处理，是最大的一笔固定开销 |
+| `simResolution` / `dyeResolution` | `88 / 384`（低端 `56 / 224`） | 速度场决定压力迭代量、染料场决定每帧平流；512 的染料 vs 384 差 **−44%** |
+| `pressureIterations` | `10`（低端 `6`） | 每帧十几趟全屏 pass 里最贵的那一组 |
+| `probeFramesOnce()` | 首次交互量 90 帧 | p75 > 26ms 就运行时 `simulation.shading = false`（显示 pass 最贵的一层，且**不用重建 framebuffer**） |
+| IntersectionObserver | 出视口即停 | 只停不自动唤醒，仍守「没人碰就不动」 |
+
+★ 改分辨率**必须在 `start()` 之前**（库只在画布尺寸变化时重建 framebuffer，运行中改无效）；
+`shading` 是唯一能在运行时改的画质开关。
+★ 实测（1440×900，dev）：缓冲 1386×505 = **700k px**（原 1913×540 = 1.03M，−32%）；
+2560×1100 下 1694×413（原 2550×622 = 1.59M，−56%）。截图 `docs/reports/water-after.png`。
+
 ---
 
 ### 5.15 文章列表页卡片（`/articles` 的 `.grid` / `.card`）的 hover（2026-10-07）
