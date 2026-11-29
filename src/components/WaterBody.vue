@@ -28,8 +28,9 @@
  *   ④ **鼠标没碰到水体时，这里一点都不能动**（用户要求）：不撒进场颜料、不做环境
  *      自搅，并且一起手就 togglePause(true)，最后一次交互 4 秒后彻底停掉 step。
  *      唤醒挂的是库自己监听的那一套事件（见 WAKE_EVENTS），用 capture 抢在库之前。
- *   ⑤ 性能三件事（见 MAX_DPR / fluidConfig / weakDevice）：绘制缓冲 DPR 压到 1、
- *      速度场 96、压力迭代 12；低端设备再降一档。改这三个值前先读那段注释。
+ *   ⑤ 性能（见 BUFFER_MAX_PX / fluidConfig / weakDevice）：绘制缓冲按**总像素预算**
+ *      压到 ≈62 万像素（不再只看 DPR，2K/4K 窗口也压得住）、速度场 88、压力迭代 10；
+ *      低端设备再降一档；滚出视口 / 切后台都停掉。改这几个值前先读那段注释。
  *   ⑥ ★ m06383：3D 舞台与碰撞逻辑**已全部删除** —— 这里不再有 splash()/freeze()/
  *      release() 这些对外入口，也没有任何「砸水 / 定格」相关状态；只剩鼠标交互。
  */
@@ -53,17 +54,22 @@ const AMBIENT_SPLATS = 2
  *  ★ 光靠 dissipation 只保证「看不见残留」，停掉 step 才保证「真的一动不动」。 */
 const IDLE_PAUSE_MS = 4000
 
-/** ★★ 水层绘制缓冲的 DPR 上限 —— 这一版最大的性能开关（默认 1）。
+/** ★★ 水层绘制缓冲的像素预算 —— 这一版最大的性能开关。
  *  库用 `scaleByPixelRatio(v) = Math.floor(v * devicePixelRatio)` 同时决定两件事：
  *    ① canvas 绘制缓冲的尺寸（resizeCanvas() 每帧调用）；
  *    ② 鼠标坐标 → 纹理坐标的换算（mousemove 里 offsetX/offsetY 走同一个函数）
  *  所以只要在**实例**上覆盖这一个方法，两者一起降级、笔尖不会偏（见 onMounted）。
- *  本水体 1913×540：DPR 2 时绘制缓冲 3826×1080 = **4.13M 像素/帧**，
- *  压到 1 只剩 **1.03M（−75%）** —— 而且显示那一趟是纯逐像素的后处理，
- *  是整条管线里最大的一笔固定开销。
- *  ★ 为什么肉眼几乎看不出来：染料纹理是**独立分辨率**（dyeResolution，走另一套
- *    getResolution，与画布尺寸无关）；水彩本来就被拉伸得很糊，这一趟降采样
- *    只影响 shading 的精细度（低端档本来就把 shading 关了）。 */
+ *
+ *  ★ 2026-11-30 从「DPR 上限 = 1」改成「**总像素预算**」：只卡 DPR 挡不住大窗口 ——
+ *    1440 屏的水体是 1913×540 = 1.03M 像素/帧，2K/4K 或把窗口拖大能到 2~4M，
+ *    GPU 一帧要跑十几趟全屏 shader，核显直接掉帧（用户反馈「水墨组件太卡」）。
+ *    现在无论窗口多大，绘制缓冲都被压到 ≈ BUFFER_MAX_PX，代价是画面轻微变软 ——
+ *    水彩本来就被拉得很糊，肉眼几乎看不出来。
+ *  ★ 为什么这么压也安全：染料纹理是**独立分辨率**（dyeResolution，走另一套
+ *    getResolution，与画布尺寸无关），所以降绘制缓冲只影响显示那一趟的精细度。 */
+const BUFFER_MAX_PX = 700_000
+
+/** 不管预算怎么算，DPR 都不超过这个（高分屏上多出来的像素对水彩毫无意义） */
 const MAX_DPR = 1
 
 /** 低端设备（核显 / 软件渲染）的 GPU 名字特征，命中就再降一档 */
@@ -105,6 +111,7 @@ const hostEl = ref<HTMLElement | null>(null)
 let fluid: WebGLFluidEnhanced | null = null
 let ambientTimer: ReturnType<typeof setInterval> | null = null
 let onVisibility: (() => void) | null = null
+let io: IntersectionObserver | null = null
 let idleTimer: number | null = null
 let disposed = false
 /** 镜像库内部的 paused：官方 API 只有 togglePause() 这个**翻转**开关，没法直接设值，
@@ -119,11 +126,39 @@ function setPaused(want: boolean): void {
 /** 有人碰水体：立刻唤醒，并把「多久之后停」的计时器往后推 */
 function keepAwake(): void {
   setPaused(false)
+  probeFramesOnce()
   if (idleTimer != null) window.clearTimeout(idleTimer)
   idleTimer = window.setTimeout(() => {
     idleTimer = null
     setPaused(true)
   }, IDLE_PAUSE_MS)
+}
+
+/** ★ 自适应降级：第一次真的有人搅水时，量 90 帧的间隔。
+ *  显卡跟不上（p75 > 26ms，即连 40fps 都保不住）就只关掉 **shading** ——
+ *  那是显示那一趟里最贵的逐像素后处理，而且 `simulation.shading` 可以在运行时改，
+ *  不像分辨率那样必须重建 framebuffer。观感只损失最外层的立体高光。
+ *  上限是量一次：之后无论好坏都不再改，避免来回抖。 */
+let probed = false
+function probeFramesOnce(): void {
+  if (probed || !fluid) return
+  probed = true
+  const deltas: number[] = []
+  let last = performance.now()
+  const tick = (): void => {
+    const now = performance.now()
+    deltas.push(now - last)
+    last = now
+    if (deltas.length < 90) {
+      requestAnimationFrame(tick)
+      return
+    }
+    deltas.sort((a, b) => a - b)
+    const p75 = deltas[Math.floor(deltas.length * 0.75)] ?? 0
+    const sim = (fluid as unknown as { simulation?: { shading: boolean } }).simulation
+    if (sim && p75 > 26) sim.shading = false
+  }
+  requestAnimationFrame(tick)
 }
 
 /** 把任意 CSS 颜色（含 var() / color-mix()）交给浏览器算成 `#rrggbb` */
@@ -157,17 +192,17 @@ function fluidConfig(weak: boolean): Parameters<WebGLFluidEnhanced['setConfig']>
     /* ★ 分辨率是按**画布宽高比**放大的（库的 getResolution()，本水体 1913/540 ≈ 3.54），
        所以 128 实际建出 453×128 的速度场、512 建出 1813×512 的染料场。
        速度场每帧要跑 pressureIterations 次压力迭代，外加涡度/散度/梯度若干趟，
-       是纯算力的大头：128² 那一档约 1.16M 像素/帧 → 96 档 × 12 次约 0.39M（−66%）。
+       是纯算力的大头：128² 那一档约 1.16M 像素/帧 → 88 档 × 10 次约 0.31M（−73%）。
        观感差别极小（涡旋的细节尺度略微变粗），要贴着屏幕对比才看得出来。 */
-    simResolution: weak ? 64 : 96,
-    dyeResolution: weak ? 256 : 512, // 水彩本来就是糊的，1024 的染料分辨率只是浪费 GPU
+    simResolution: weak ? 56 : 88,
+    dyeResolution: weak ? 224 : 384, // 水彩本来就是糊的，1024 的染料分辨率只是浪费 GPU
     /* ★★ 颜料消散速度 = 库默认值 1（参考视频用的就是默认值）。
        公式是 `result / (1 + dissipation × dt)`，0.3 时半衰期约 2.3 秒、颜料会积成
        一层迟迟不退的雾 ✗（用户反馈「水彩效果迟迟不消散」）；1.0 的半衰期约 0.7 秒，
        几秒内散尽、只留下一道正在化开的笔触。 */
     densityDissipation: 1.0,
     velocityDissipation: 0.2,
-    pressureIterations: weak ? 8 : 12,
+    pressureIterations: weak ? 6 : 10,
     curl: 24, // 涡度：决定颜料卷得漂不漂亮
     /* ★★ 画笔粗细（用户反馈「画笔太粗」）。着色器里强度是 exp(-dot(p,p)/uRadius)，
        而 uRadius = correctRadius(splatRadius / 100)，其中 correctRadius 会乘上
@@ -212,12 +247,16 @@ onMounted(async () => {
 
   const inst = new Fluid(host)
 
-  /* ★★ 打绘制缓冲 DPR 的补丁（推导见 MAX_DPR）。
+  /* ★★ 打绘制缓冲尺寸的补丁（推导见 BUFFER_MAX_PX）。
      必须打在**实例的 simulation** 上，而且要在 setConfig/start **之前** ——
      scaleByPixelRatio 是库内部每帧 resizeCanvas() 与鼠标换算共用的那个函数，
      改它一处，缓冲尺寸与笔尖坐标一起降级，笔尖不会偏。 */
   const sim = (inst as unknown as { simulation?: { scaleByPixelRatio(v: number): number } }).simulation
-  const bufDpr = Math.min(window.devicePixelRatio || 1, MAX_DPR)
+  const hostW = host.clientWidth || window.innerWidth
+  const hostH = host.clientHeight || window.innerHeight
+  let bufDpr = Math.min(window.devicePixelRatio || 1, MAX_DPR)
+  const bufPx = hostW * hostH * bufDpr * bufDpr
+  if (bufPx > BUFFER_MAX_PX) bufDpr *= Math.sqrt(BUFFER_MAX_PX / bufPx)
   if (sim) sim.scaleByPixelRatio = (v) => Math.floor(v * bufDpr)
 
   inst.setConfig(fluidConfig(weakDevice()))
@@ -236,6 +275,20 @@ onMounted(async () => {
     if (document.hidden) setPaused(true)
   }
   document.addEventListener('visibilitychange', onVisibility)
+
+  /* ★ 滚出视口也停（小屏 / 缩放后 hero 可能整块不在屏内）。
+     只在「看不见 → 停」这个方向动手：回到视口**不自动唤醒**，
+     仍然遵守「没人碰它就不动」，下一次鼠标/触摸再走 keepAwake。 */
+  const wrap = host.parentElement
+  if (wrap && typeof IntersectionObserver === 'function') {
+    io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) if (!e.isIntersecting) setPaused(true)
+      },
+      { threshold: 0 },
+    )
+    io.observe(wrap)
+  }
 
   if (AMBIENT_SPLAT_MS > 0) {
     ambientTimer = setInterval(() => {
@@ -259,6 +312,8 @@ onBeforeUnmount(() => {
   idleTimer = null
   if (onVisibility) document.removeEventListener('visibilitychange', onVisibility)
   onVisibility = null
+  io?.disconnect()
+  io = null
   const host = hostEl.value
   for (const ev of WAKE_EVENTS) host?.removeEventListener(ev, keepAwake, { capture: true })
 
@@ -294,7 +349,8 @@ onBeforeUnmount(() => {
   background: var(--hero-fill);
   pointer-events: auto;
   touch-action: pan-y;
-  will-change: transform;
+  /* ★ 不要加 will-change: transform —— 这块没有任何 transform 动画，
+     加了只会让浏览器白留一层合成层内存（1913×540×4B ≈ 4MB）。 */
 }
 
 /* 库会给它拿到的容器写 position:relative / display:flex ——
