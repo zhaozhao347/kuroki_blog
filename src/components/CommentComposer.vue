@@ -194,8 +194,8 @@ defineExpose({ focus: () => draftEl.value?.focus() })
 
 <style scoped>
 .composer {
-  /* ★ 不铺满整行：评论框比正文短一截，读起来更像「输入区」而不是一页表单 */
-  max-width: 42rem;
+  /* 输入区铺满内容宽（2026-11-29 用户澄清：「不要那么宽」说的是上面那条
+     头像/名字身份条，不是输入框 —— 这里恢复满宽）。 */
   border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
   border-radius: 14px;
   background: color-mix(in srgb, var(--text) 5%, transparent);

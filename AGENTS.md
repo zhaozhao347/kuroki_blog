@@ -1760,7 +1760,10 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
   4. **身份条只留头像 + 名字**（`<img>` / 首字母兜底 + 名字 + `@login`），**不要加按钮或链接**；
      退出与「在 GitHub 上看」都在导航右上角的账号面板里（`DefaultLayout.vue` 的 `.nav-account`：
      30px 圆头像 → 点开面板 = 名字 / `@login` / 「评论」/「退出登录」；`Escape` 与点外部收起）。
-  5. **输入框宽度 `max-width: 42rem`**（1440 实测 672px），别写 `width: 100%` 占满整行。
+  5. **宽度方向别搞反**（用户 m02600 纠正过一次）：「不要那么宽」指的是**身份条**，不是输入框 ——
+     身份条 `width: fit-content; max-width: 100%`（只装头像 + 名字，实测 1440 下 257px），
+     输入框铺满内容宽（1440 下 1398px）。曾经把 `max-width: 42rem` 加在 `.composer` 上，
+     结果正好反了：长条还是长条、输入框反而短了一截。
 
 
 
