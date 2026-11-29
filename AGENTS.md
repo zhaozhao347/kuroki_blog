@@ -28,6 +28,7 @@
       改歌词（新增 lrc / 三句摆位 / 时间轴偏移）先读 §5.17（本地 lrc + 懒加载 + `--band-half`）
       改 hero 逐字浮水 / 播放律动先读 §5.18（只 hero、逐字栅格化会掉到个位数 fps）
       动 AppLoader 时序 / 首屏空白 / 水体初始化先读 §5.14（clip-path 打字机 + warm-up 闸门 + boot.ts）
+      改 SEO / 预渲染 / head 先读 §5.19（canonical 尾斜杠 + 两处 meta 必须同口径）
 ```
 
 **当前状态**：
@@ -1644,6 +1645,37 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
 
 **降级**：`prefersReducedMotion()` 为真时 `startFloatText()` **直接返回空函数**（不拆 DOM）。
 ★ CSS 里那条 `@media (prefers-reduced-motion: reduce)` 只管 CSS 动画，**管不到 JS 写的 transform**，所以这个判断必须在 JS 里。
+
+---
+
+### 5.19 SEO：构建期预渲染 + 运行时 head（2026-11-29）
+
+背景（m00230 → m00268「p0，p1做了」）：GitHub Pages **只有 `index.html` 一个实体文件**，
+`/articles/llm-deployment` 这类深链接直接 404（`public/404.html` 只是 JS 跳回首页）；
+`robots.txt` / `sitemap.xml` 也没有；head 的 title/description 全站常量；
+正文只在 JS 里 ⇒ 百度 / 搜狗 / 360 这些不执行 JS 的引擎，正文等于不可见。
+所以做了 P0（sitemap / robots / rss + 每页 head）+ P1（预渲染实体 HTML），**没做** SSR（全站到处 window）。
+
+| 件 | 作用 |
+| --- | --- |
+| `vite-plugin-seo.ts` | 构建插件（`apply: 'build'`）：读三套集合 → 8 个页面 → 写 `dist/<route>/index.html`、`sitemap.xml`、`robots.txt`、`rss.xml` |
+| `src/seo.ts` | 运行时 head：title / description / canonical / OG / Twitter / JSON-LD，`applyRouteSeo(to)` |
+| `content-kit.ts` 的 `readCollection` | 给插件一个「含正文」的读盘入口（`ParsedContent.body` 只给构建期用） |
+| `vite.config.ts` 的 `build.assetsInlineLimit: 0` | 预渲染按**文件名**匹配图片；内联成 data URI 就匹配不到（实测两张小图静默缺图） |
+
+★ **canonical 一律带尾斜杠**（`/articles/<slug>/`）。GitHub Pages 对「目录存在但请求无斜杠」返回
+  **301 → 带斜杠**（拿 `mdn.github.io` 实测同一行为），所以两种写法最终都落到 200，不会出现两份内容。
+★ 静态块放在 `<div id="app">` 里：Vue mount 会把容器清空 ⇒ 用户看不到（AppLoader 还遮 2–4 秒），
+  爬虫读得到。别给它写「还原视觉」的样式，`[data-seo-static]` 那套只是无 JS 时的兜底底色。
+★ 两处 meta 规则**必须同口径**：`src/seo.ts` 的 `applyRouteSeo` 与 `vite-plugin-seo.ts` 的 `collectPages`。
+  改一个页面/字段就两边一起改，否则「爬虫看到的」和「用户看到的」title 会不一致。
+★ `router.afterEach` 里对 `@/seo` 用**动态 import**：静态引入会把 posts / pages / projects 虚拟模块
+  拽进入口 chunk，破首屏 88 KB gz 预算（现在它是 1.75 KB gz 的独立懒 chunk）。
+★ 图片 URL 由 `buildAssetIndex` 扫 `dist/assets` 文件名、按 `<stem>-<hash><ext>` 前缀匹配；
+  找不到 / 有歧义都打 `[seo]` 警告。**别让警告变成静默缺图** —— 构建日志里搜 `[seo]`。
+★ 加新路由 / 新集合：`collectPages` 补一段 + `src/seo.ts` 补 case；sitemap 由页面数组自动生成，不用手写。
+★ `content/pages/about.md` **正文为空**，内容全在 frontmatter（name / tagline / links / cover）⇒
+  about 的静态块靠 frontmatter 渲染，加新字段记得两处同步。
 
 ---
 

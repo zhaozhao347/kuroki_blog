@@ -71,8 +71,13 @@ export interface BaseMeta {
 /** 资源索引：glob key（以 `/` 开头、相对项目根）→ 原始绝对路径 */
 type AssetIndex = Map<string, string>
 
-/** 一条解析好的内容 */
-interface Parsed<M> {
+/**
+ * 一条解析好的内容。
+ *
+ * ★ 2026-11-29 导出（原先是内部 `Parsed`）：SEO 预渲染需要在 **Node 侧**
+ *   拿到正文本身（浏览器那条路走 `?raw` 懒加载，Node 侧没有 import.meta.glob）。
+ */
+export interface ParsedContent<M extends BaseMeta> {
   meta: M
   file: string
   /**
@@ -83,7 +88,12 @@ interface Parsed<M> {
   coverKey: string
   /** 正文里出现的图片引用 → glob key（运行时替换成真实 URL） */
   assetRefs: Record<string, string>
+  /** 正文（已去掉 frontmatter 与 BOM）。★ 只给构建期用；运行时走 `?raw` 懒加载 */
+  body: string
 }
+
+/** 内部别名：引擎里所有的 `Parsed<M>` 与导出的 `ParsedContent<M>` 是同一个东西 */
+type Parsed<M extends BaseMeta> = ParsedContent<M>
 
 /** `buildMeta()` 拿到的公共字段 */
 interface MetaContext {
@@ -546,7 +556,7 @@ function parseContent<M extends BaseMeta>(
 
   const meta = spec.buildMeta(data, { name, slug, date, tags, coverKey, words: countWords(body) })
 
-  return { meta, file, coverKey, assetRefs }
+  return { meta, file, coverKey, assetRefs, body }
 }
 
 /**
@@ -705,6 +715,29 @@ export function checkCollection<M extends BaseMeta>(
 
   items.sort(compareItems)
   return { root, items: items.map((p) => p.meta), templates, errors }
+}
+
+/* ==========================================================================
+   构建期读取（SEO 预渲染用）
+   ========================================================================== */
+
+/**
+ * 在 **Node 侧** 读一个集合（元数据 + 正文 + 图片引用）。
+ *
+ * ★ 与 `checkCollection` 的区别：那个只回 metas，因为它服务于「体检报告」；
+ *   预渲染要真的把正文渲染成静态 HTML，所以需要 `body` 与 `assetRefs`。
+ * ★ 与虚拟模块的区别：虚拟模块是给**浏览器**的（`?raw` 懒加载）；
+ *   这里是给 `vite-plugin-seo.ts` 在**构建机**上跑的，两条路读同一份文件、
+ *   走同一个 `parseContent`，校验规则不会分叉。
+ *
+ * @param tolerant false（默认）= 遇错即抛（build 语义）；true = 跳过坏文件
+ */
+export function readCollection<M extends BaseMeta>(
+  root: string,
+  spec: CollectionSpec<M>,
+  tolerant = false,
+): ParsedContent<M>[] {
+  return scanCollection(root, spec, tolerant).list
 }
 
 /* ==========================================================================

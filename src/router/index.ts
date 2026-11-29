@@ -162,9 +162,22 @@ router.onError(() => {
   void revealRoute()
 })
 
+/* ==================== SEO head（用户 m00268「p0，p1做了」） ====================
+ *
+ * 每页的 title / description / canonical / OG / JSON-LD 全在 `src/seo.ts`，
+ * 这里只负责在路由落定后调一次。
+ *
+ * ★ **动态 import**：`seo.ts` 要读 posts / pages / projects（虚拟模块 10 KB gz 级），
+ *   静态引入会把它们拽进入口 chunk —— 首屏预算（88 KB gz）立刻吃紧。
+ *   动态引入后它是一个独立的懒 chunk，路由切换完再拉，不影响首屏绘制。
+ * ★ 吞掉异常：SEO 是增强项，它挂了也**不能**影响导航（与遮罩转场同一原则）。
+ */
 router.afterEach((to) => {
-  const title = to.meta.title as string | undefined
-  document.title = title ? `${title} · 我的博客` : '我的博客'
+  void import('@/seo')
+    .then((m) => m.applyRouteSeo(to))
+    .catch(() => {
+      /* ignore */
+    })
 })
 
 export default router
