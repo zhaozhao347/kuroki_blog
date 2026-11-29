@@ -448,6 +448,10 @@ onBeforeUnmount(stopObserving)
   align-items: center;
   justify-content: flex-start;
   gap: 0.75rem 1.25rem;
+  /* ★ 宽度跟内容走（2026-11-29 用户澄清）：这条只装头像 + 名字，
+     不该拉成横贯整行的一根长条。 */
+  width: fit-content;
+  max-width: 100%;
   padding: 0.8rem 1.1rem;
   border: 1px solid var(--talk-edge);
   border-radius: 14px;
