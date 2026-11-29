@@ -40,7 +40,17 @@ function offlineHints() {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue(), postsPlugin(), projectsPlugin(), pagesPlugin(), apiDevProxy(), offlineHints(), seoPlugin()],
+  /* ★ `emoji-picker` 是 emoji-picker-element 注册的 Web Component，
+     不是 Vue 组件；不告诉编译器的话它会当成「未注册组件」并报 warn。 */
+  plugins: [
+    vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === 'emoji-picker' } } }),
+    postsPlugin(),
+    projectsPlugin(),
+    pagesPlugin(),
+    apiDevProxy(),
+    offlineHints(),
+    seoPlugin(),
+  ],
 
   /* ★ `base` 决定资源路径前缀。
    *

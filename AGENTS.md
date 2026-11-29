@@ -1744,9 +1744,23 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
   2. **滚动懒加载**：`TalkView.vue` 用 `IntersectionObserver` 盯列表底部 `.talk-more`
      （`rootMargin: '600px 0px'`），进入视野就 `loadMore()`；没有下一页时它换成「到底了。」。
      ⚠️ 别再改回「加载更多」按钮 —— 用户明确说一次拉完会卡死。
-  3. **输入框抽成了 `CommentComposer.vue`**：自动增高（上限 12rem）、字数、48 个内置表情
-     （点了插到光标处）、提交。它**不做任何 HTML 处理** —— 防 XSS 靠渲染端
-     `MarkdownRenderer`（`html: false` + DOMPurify），输入端只做长度与纯文本。
+  3. **输入框抽成了 `CommentComposer.vue`**，并且**用现成库**（用户 m02090 点名要的）：
+     - 自动增高用 `autosize`（`onMounted` 里 `autosize(el)`，卸载 `autosize.destroy()`）；
+     - 表情用 `emoji-picker-element`（Web Component，`vite.config.ts` 里必须把它列进
+       `vue({ template: { compilerOptions: { isCustomElement: t => t === 'emoji-picker' } } })`，
+       否则 Vue 会当成未注册组件报警）；
+     - ★★ **表情数据必须自托管**：picker 默认从 jsDelivr 拉 `emoji-picker-element-data`，
+       国内网络实测永远停在「Loading…」。现在把官方中文数据集
+       （`emoji-picker-element-data/zh/emojibase/data.json`）复制成 `public/emoji-data.json`
+       （358 KB raw / 63 KB gzip，1932 个），组件里用
+       `:data-source="`${import.meta.env.BASE_URL}emoji-data.json`"` + 中文 `:i18n` 传给 picker。
+       `emoji-picker-element-data` 只作为 devDependency 用来取数据，运行时**不依赖它**。
+     - 它**不做任何 HTML 处理** —— 防 XSS 靠渲染端 `MarkdownRenderer`（`html: false` + DOMPurify），
+       输入端只做长度与纯文本。
+  4. **身份条只留头像 + 名字**（`<img>` / 首字母兜底 + 名字 + `@login`），**不要加按钮或链接**；
+     退出与「在 GitHub 上看」都在导航右上角的账号面板里（`DefaultLayout.vue` 的 `.nav-account`：
+     30px 圆头像 → 点开面板 = 名字 / `@login` / 「评论」/「退出登录」；`Escape` 与点外部收起）。
+  5. **输入框宽度 `max-width: 42rem`**（1440 实测 672px），别写 `width: 100%` 占满整行。
 
 
 
