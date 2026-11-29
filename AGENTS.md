@@ -29,7 +29,7 @@
       改 hero 逐字浮水 / 播放律动先读 §5.18（只 hero、逐字栅格化会掉到个位数 fps）
       动 AppLoader 时序 / 首屏空白 / 水体初始化先读 §5.14（clip-path 打字机 + warm-up 闸门 + boot.ts）
       改 SEO / 预渲染 / head 先读 §5.19（canonical 尾斜杠 + 两处 meta 必须同口径）
-      改总评论 / 账号 / 鉴权 / 限流先读 §5.20（Bearer 不用 Cookie + 评论无索引 + 上线三件事）
+      改评论 / 账号 / 鉴权 / 限流先读 §5.20（Bearer 不用 Cookie + 评论无索引 + 上线三件事）
 ```
 
 **当前状态**：
@@ -1682,10 +1682,10 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
 ★ `content/pages/about.md` **正文为空**，内容全在 frontmatter（name / tagline / links / cover）⇒
   about 的静态块靠 frontmatter 渲染，加新字段记得两处同步。
 
-### 5.20 总评论（/talk）：邮箱账号 + 无状态鉴权 + Cloudflare KV（2026-11-29）
+### 5.20 评论（/talk）：邮箱账号 + 无状态鉴权 + Cloudflare KV（2026-11-29）
 
-背景（用户 m00656）：要一个**总评论**功能，账号/鉴权「相对完善」，邮箱登录，
-架构保持 serverless，持久化用 CF 的 KV。澄清后定了四件事：
+背景（用户 m00656）：要一个**评论**功能（页面就叫「评论」，不叫「总评论」，见 m00965），
+账号/鉴权「相对完善」，邮箱登录，架构保持 serverless，持久化用 CF 的 KV。澄清后定了四件事：
 **独立页面 `/talk` + 导航新增**（不是文章底部）、**邮箱 + 密码 + 注册验证码**、
 **先不接真实邮件（dev 回显验证码）**、**先本地跑通，暂不部署 Worker**。
 

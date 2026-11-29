@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 总评论 —— 独立页面 /talk
+ * 评论 —— 独立页面 /talk
  *
  * ── 数据从哪来 ──
  *   全部走同源 `/api/*`（dev 是 `plugins/vite-plugin-api-proxy.ts` 转给本地 Worker，
@@ -17,7 +17,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
-import { useTalk, type TalkComment } from '@/composables/talk'
+import { useTalk, TalkError, type TalkComment } from '@/composables/talk'
 
 const {
   user,
@@ -54,6 +54,19 @@ const listError = ref('')
 const draft = ref('')
 const posting = ref(false)
 const pendingDelete = ref('')
+
+/**
+ * 服务端错误 → 页面文案。
+ * 503 = Worker 没绑定 COMMENTS KV；404 = Worker 还是旧版本（没有 /auth、/talk）；
+ * 0 = 网络断了（DNS / 跨域被拦）。这三种都不是「评论加载失败」那么含糊，
+ * 但也不该把 wrangler 的术语甩给访客 —— 统一说「还没就绪」。
+ */
+function friendlyError(e: unknown, fallback: string) {
+  if (e instanceof TalkError && (e.status === 503 || e.status === 404 || e.status === 0)) {
+    return '评论服务还没就绪，稍后再来。'
+  }
+  return e instanceof Error ? e.message : fallback
+}
 
 const title = computed(() => {
   if (mode.value === 'register') return '注册一个账号'
@@ -199,7 +212,7 @@ async function loadFirst() {
     total.value = page.total
     nextCursor.value = page.nextCursor
   } catch (e) {
-    listError.value = e instanceof Error ? e.message : '评论加载失败'
+    listError.value = friendlyError(e, '评论加载失败')
   } finally {
     loading.value = false
   }
@@ -214,7 +227,7 @@ async function loadMore() {
     total.value = page.total
     nextCursor.value = page.nextCursor
   } catch (e) {
-    listError.value = e instanceof Error ? e.message : '加载更多失败'
+    listError.value = friendlyError(e, '加载更多失败')
   } finally {
     loading.value = false
   }
@@ -285,7 +298,7 @@ onBeforeUnmount(stopCooldown)
   <div class="u-container talk">
     <header class="page-head">
       <span v-if="total" class="u-h4 u-muted">共 {{ total }} 条</span>
-      <h1 class="u-h1-cn" v-reveal>总评论</h1>
+      <h1 class="u-h1-cn" v-reveal>评论</h1>
       <p class="page-lead u-main u-muted">
         想到什么就写下来。登录后才能发言，说出去的话对所有人可见。
       </p>

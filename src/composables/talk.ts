@@ -18,7 +18,13 @@
  */
 import { computed, ref } from 'vue'
 
-const BASE = '/api'
+/**
+ * ★ 线上**不能**用同源 `/api`：主站是 GitHub Pages，实测 `https://kuroki.top/api/views`
+ *   直接 404（`kuroki.top/api/*` 那条 Worker route 在 Pages 后面并不生效）。
+ *   Worker 真正在服务的入口是 `api.kuroki.top`（自定义域，路径不带 `/api` 前缀）。
+ *   dev 仍走同源 `/api`（vite-plugin-api-proxy 中间件转发），所以两边路径一致。
+ */
+const BASE = import.meta.env.DEV ? '/api' : 'https://api.kuroki.top'
 const TOKEN_KEY = 'talk.token'
 const PAGE_SIZE = 30
 
