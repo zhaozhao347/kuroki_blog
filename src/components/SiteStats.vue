@@ -8,6 +8,8 @@
  *   （见 `content-kit.ts` 的 `countWords`）—— 视图里不要自己去数正文，正文是懒加载的。
  *   最后一行「浏览量」**例外**：那是外部计数端点给的（见 `siteViews.ts`），
  *   没配端点时显示 `—`，且不会发任何请求。
+ *   「评论」同理走 Worker（GitHub Issues 的评论总数，见 `talk.ts` 的 `fetchCommentCount`），
+ *   离线 / 未配置时也显示 `—` —— 统计卡不因为评论服务挂了就整块不显示。
  *
  * ── 形状 ──
  *   和上面的头像卡同一套语言：米色实底 + 品牌蓝字 + 同一档圆角。
@@ -17,12 +19,14 @@ import { computed, onMounted, ref } from 'vue'
 
 import { siteStats } from '@/posts'
 import { lastKnownViews, readSiteViews } from '@/composables/siteViews'
+import { fetchCommentCount } from '@/composables/talk'
 
 /** 24×24 描边图标（stroke 走 currentColor，纯几何形状，不引依赖） */
 const ICONS: Record<string, string> = {
   posts: 'M7 3.5h6.5L18.5 8.5V20.5H7z M13.5 3.5v5h5 M10 13h5 M10 16.5h5',
   tags: 'M4 4h7.3l8.7 8.7-7.3 7.3L4 11.3z M8.3 8.3h.01',
   words: 'M4 6.5h16 M4 10.5h16 M4 14.5h10 M4 18.5h6',
+  comments: 'M4 5.5h16v9.5H10l-4.5 4v-4H4z',
   views: 'M2.6 12c2.6-3.8 5.7-5.7 9.4-5.7S18.8 8.2 21.4 12c-2.6 3.8-5.7 5.7-9.4 5.7S5.2 15.8 2.6 12z M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
 }
 
@@ -33,16 +37,25 @@ const num = (n: number): string => n.toLocaleString('en-US')
  *  ★ 初值先用上次成功读到的旧值，避免「先显示 — 、3 秒后才变数字」看起来像坏了。 */
 const views = ref<number | null>(lastKnownViews())
 
+/** 评论总数：同样 `null` = 还没数（服务没配 / 请求失败）⇒ 显示 — */
+const comments = ref<number | null>(null)
+
 onMounted(async () => {
+  /* 两个外部计数互不依赖：浏览量走了就别等评论、评论挂了也不影响浏览量 */
+  void (async () => {
+    comments.value = await fetchCommentCount().catch(() => null)
+  })()
   views.value = await readSiteViews()
 })
 
 const viewsText = computed(() => (views.value === null ? '—' : num(views.value)))
+const commentsText = computed(() => (comments.value === null ? '—' : num(comments.value)))
 
 const rows = computed(() => [
   { key: 'posts', label: '文章', value: num(siteStats.posts) },
   { key: 'tags', label: '标签', value: num(siteStats.tags) },
   { key: 'words', label: '总字数', value: num(siteStats.words) },
+  { key: 'comments', label: '评论', value: commentsText.value },
   { key: 'views', label: '浏览量', value: viewsText.value },
 ])
 </script>
