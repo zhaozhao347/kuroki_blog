@@ -152,9 +152,17 @@ onMounted(async () => {
   const justLoggedIn = await completeLogin()
   if (justLoggedIn) notice.value = '已用 GitHub 登录'
   await ensureChecked()
-  void fetchStatus().catch(() => {
+  try {
+    await fetchStatus()
+  } catch {
     /* 状态接口挂了不影响看评论：登录按钮照样在，点了会看到具体错误 */
-  })
+  }
+  /* 没配置就**别去请求列表**：那一下必然 503，只会在页面上多一条
+     「还没就绪」的红字，和登录卡里那句提示重复。 */
+  if (notConfigured.value) {
+    loading.value = false
+    return
+  }
   await loadFirst()
 })
 </script>
@@ -308,7 +316,7 @@ onMounted(async () => {
       <span class="empty-frame">
         <span class="empty-corner empty-corner-tr" aria-hidden="true"></span>
         <span class="empty-corner empty-corner-bl" aria-hidden="true"></span>
-        还没有人说话。第一条留给你。
+        {{ notConfigured ? '评论服务配置好之后，这里会出现大家的留言。' : '还没有人说话。第一条留给你。' }}
       </span>
     </p>
 
