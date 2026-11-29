@@ -197,6 +197,10 @@ export function glyphVars(i: number, big = false): Record<string, string> {
   const g = glyphIdentity(i, big)
   return {
     '--float-i': String(i),
+    /* 行波相位里**不随时间变**的那一半：i*0.42 + j*π。提前算好写死，
+       播放时 CSS 只剩 `calc(var(--float-b) - var(--float-t) * 1.55)`
+       一次减法（少两个 var 乘加，也少一次三角函数参数计算）。 */
+    '--float-b': (i * 0.42 + g.jitter * Math.PI).toFixed(3),
     '--float-r': `${g.rot.toFixed(2)}deg`,
     '--float-s': g.scale.toFixed(4),
     '--float-a': g.pulse.toFixed(4),
@@ -417,36 +421,22 @@ function restore(): void {
  * 每个目标都**没有后代**在用这些变量（或后代很少），所以重算范围就是这几个元素。
  */
 /**
- * 歌词层的浮水变量写在哪。
+ * ★★ 歌词层**不再**参与浮水（2026-11-30，用户「播放时指针顿、水墨卡」）。
  *
- * ★★ 不要写 `.lyric-stage`（2026-11-30，用户「歌词还是有卡顿」）：自定义属性一变，
- *   Chromium 会把**整棵子树**标脏重算样式；写在外层容器上等于每 16ms 让整层歌词
- *   （30+ 句、上千个盒子、每条都带 `color-mix` 和 `sin()` 的 calc）全部重算。
- *   实测 `UpdateLayoutTree` 占 212ms/s，是播放态最大的主线程开销。
- *   现在只写「当前句」那一个 `<p>`（里面只有几个 `.fchar` 读这些变量），
- *   由 LyricStage 在换句时调用 `setLyricTarget()` 换目标。
+ *   旧做法是把三个变量写到「当前句」那一个 `<p>` 上，看起来很小；但自定义属性一变，
+ *   Chromium 会把该元素**整棵子树**标脏重算 —— 当前句有 ~26 个 `.fchar`，每个都在算
+ *   `sin()` / `color-mix()`，于是每 33ms 重算 26 个盒子。实测播放中 4s：
+ *   `RecalcStyleDuration` **1.13s**（占了主线程 1/4），删掉之后 **0.13s**。
+ *   取舍：歌词只保留进出场（位置/缩放/模糊），hero 的 8 个 `.fchar-el` 照旧逐字浮。
  */
-let lyricEl: HTMLElement | null = null
-
-/** 把一组浮水变量归零（旧目标交出去之前必须清，否则它带着上一帧的偏移冻在那里） */
-function resetFloat(el: HTMLElement): void {
-  el.style.setProperty('--float-t', '0')
-  el.style.setProperty('--float-beat', '0')
-  el.style.setProperty('--float-k', '0')
-}
-
-/** 由 LyricStage 在换句/重挂载时调用；传 null 表示这层没在渲染 */
-export function setLyricTarget(el: HTMLElement | null): void {
-  if (lyricEl && lyricEl !== el) resetFloat(lyricEl)
-  lyricEl = el
-}
 
 function targets(): HTMLElement[] {
   const out: HTMLElement[] = []
   for (const a of adopted) out.push(a.el)
   for (const el of split) out.push(el)
-  /* 目标句被 Vue 换掉后 isConnected 会变 false —— 那一两帧宁可少写，也别写到废弃节点上 */
-  if (lyricEl && lyricEl.isConnected) out.push(lyricEl)
+  /* ★ 这里**不要**再 push 歌词当前句（2026-11-30 删）：见 LyricStage 顶部注释 ——
+     那 26 个 `.fchar` 每个都在算 sin()/color-mix() 的 calc，每 33ms 重算一次
+     就把 `RecalcStyleDuration` 顶到 1.13s / 4s，指针直接发顿。 */
   return out
 }
 
@@ -471,7 +461,15 @@ function ensureLoop(): void {
  *   换目标元素之后重算本来已经小了一个数量级，这一档再砍掉一半 —— 合起来把
  *   `UpdateLayoutTree` 从 212ms/s 压到 ~20ms/s。
  */
-const WRITE_MS = 33
+/**
+ * 写入间隔（ms）。
+ *
+ * ★★ 2026-11-30 从 33ms 提到 **40ms**（25Hz）。试过 90ms + CSS transition 让合成器插值，
+ *   在这台 200Hz 机器上反而更贵（`RecalcStyleDuration` 0.63 → 0.94s / 4s）——
+ *   过渡会把每帧都变成「动画采样 + 重算」。所以维持小步快跑：40ms、无 transition。
+ *   文字的可见摆动只有 ~1.6Hz，40ms 内位移不到 0.5px。
+ */
+const WRITE_MS = 40
 let nextWrite = 0
 
 function frame(now: number): void {

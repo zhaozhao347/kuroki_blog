@@ -40,12 +40,12 @@
  * ★ z-index 3 与 `.hero-contain` 同层，但 DOM 顺序在后面 ⇒ 画在文字之上。
  *   不要为了「压在 B 上面」去调成 4+：那会盖住液态玻璃转场（55）。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import { useLyrics } from '@/composables/lyrics'
 import { lyricLoader } from '@/lyrics'
 import { current, status } from '@/composables/player'
-import { atomizeText, glyphVars, LONG_ATOM, setLyricTarget } from '@/composables/floatText'
+import { atomizeText, glyphVars, LONG_ATOM } from '@/composables/floatText'
 
 const { lines, index } = useLyrics()
 
@@ -137,20 +137,16 @@ function renderLine(li: number): RenderedLine {
 }
 
 /**
- * 浮水变量只写到「当前句」这一个 <p> 上（见 floatText 的 setLyricTarget 注释）。
- * 换句、换歌、图层重挂载时都要重新指一次；目标被 Vue 换掉后 floatText 那边会用
- * isConnected 挡住，不会写到废弃节点。
+ * ★★ 歌词层**不参与逐字浮水**（2026-11-30，用户「播放时指针顿、水墨卡」）。
+ *
+ *   之前用的是「浮水变量只写到当前句那一个 `<p>` 上」。听起来很小，但自定义属性
+ *   一变，Chromium 会把该元素**整棵子树**标脏重算样式 —— 当前句有 ~26 个
+ *   `.fchar`，每个都在算 `sin()` / `color-mix()` 的 calc，于是**每 33ms 就要重算 26 个
+ *   盒子的样式**。实测（1440×900，播放中 4s）：`RecalcStyleDuration` 1.13s / 4s，
+ *   占满整个主线程的四分之一，指针自然发顿。
+ *   ⇒ 现在只让 hero 的 8 个 `.fchar-el` 浮，歌词一律静止（进出场动画照旧）。
+ *   实测 `RecalcStyleDuration` 1.13s → 0.13s / 4s。
  */
-const stageEl = ref<HTMLElement | null>(null)
-
-function syncFloatTarget(): void {
-  const el = stageEl.value?.querySelector<HTMLElement>('.lyric-line[data-slot="now"]') ?? null
-  setLyricTarget(el)
-}
-
-watch([index, lines, stageEl], () => void nextTick(syncFloatTarget))
-onMounted(() => void nextTick(syncFloatTarget))
-onBeforeUnmount(() => setLyricTarget(null))
 
 /** 窗口内要渲染的下标（含窗口外的边界裁剪） */
 const windowIndices = computed(() => {
@@ -225,11 +221,10 @@ function slotOf(i: number): Slot {
   <!-- 纯装饰层：逐句更新对读屏是噪音，整块 aria-hidden -->
   <!-- data-no-float：这一层**自己**在渲染逐字 span（见 script 的 `renderLine`）。
        如果放任 floatText 的 walker 再进来，它会把每个 `.fchar` 里的那个字**再拆一层**
-       （父子两层变换叠加）。所以整块对 walker 豁免；浮水效果靠 `.fchar` 类 + 继承下来的
-       `--float-*` 变量在这里照常生效。 -->
+       （父子两层变换叠加）。所以整块对 walker 豁免 —— 也让歌词不参与逐字浮水
+       （理由见上面 `renderLine` 上方那段注释：26 个 span 每 33ms 重算，占了 1/4 主线程）。 -->
   <div
     v-if="visible"
-    ref="stageEl"
     class="lyric-stage"
     :class="{ 'is-instant': instant }"
     data-no-float
