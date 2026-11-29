@@ -29,6 +29,7 @@
 import { json, preflight, ROUTES } from './http.js'
 import { handleMusicRequest } from './netease.js'
 import { handleSteamRequest } from './steam.js'
+import { handleAuthRequest, handleTalkRequest } from './talk.js'
 import { handleViewsRequest } from './views.js'
 
 /** 边缘缓存时长（秒）。改大 = 更省回源、更新更慢；60 是「肉眼看不出延迟」的安全值 */
@@ -102,6 +103,14 @@ export default {
 
       case 'steam':
         return edgeCached(request, ctx, () => handleSteamRequest(request, env))
+
+      /* 账号与总评论：都是「带 Authorization 的私有数据」，**不能进边缘缓存**，
+         处理器自己会回 `cache-control: no-store`。 */
+      case 'auth':
+        return handleAuthRequest(request, env)
+
+      case 'talk':
+        return handleTalkRequest(request, env)
 
       case 'music':
       /* ★ 兼容「不带前缀」的老契约：`netease.js` 是按**后缀**匹配的

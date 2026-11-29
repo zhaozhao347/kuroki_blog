@@ -33,6 +33,16 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/ArchiveView.vue'),
         meta: { title: '归档' },
       },
+      /* 总评论（/talk）：邮箱账号 + 评论。
+       * ★ 数据走同源 `/api/*`（dev 由 `plugins/vite-plugin-api-proxy.ts` 转发到
+       *   本地 Worker，线上由 `kuroki.top/api/*` 的 Worker route 接管）。
+       *   正文由 `@/composables/talk` 负责请求，页面只排版。见 AGENTS.md §5.20。 */
+      {
+        path: 'talk',
+        name: 'talk',
+        component: () => import('@/views/TalkView.vue'),
+        meta: { title: '总评论' },
+      },
       {
         path: 'about',
         name: 'about',

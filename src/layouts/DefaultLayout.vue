@@ -47,6 +47,9 @@ const NAV_ITEMS = [
   { key: 'home', label: 'Home', to: '/' },
   { key: 'articles', label: 'Articles', to: '/articles' },
   { key: 'archive', label: 'Archive', to: '/archive' },
+  /* Talk = 总评论（/talk）。第六项让窄屏更挤，≤380px 时只隐藏 Home ——
+     logo 本身就是回首页的入口，代价最小（见样式区最后一条媒体查询）。 */
+  { key: 'talk', label: 'Talk', to: '/talk' },
   { key: 'about', label: 'About', to: '/about' },
   { key: 'projects', label: 'Projects', to: '/projects' },
 ] as const
@@ -247,7 +250,7 @@ watch(
             <!-- 导航项由脚本里的 NAV_ITEMS 驱动；当前页那一项（activeNav）会淡入一对
                  「」角标。★ Projects 是导航里最长的标签（8 字母），窄屏靠 ≤520px 那档的
                  3px 内边距 + 10px 字号下限才放得下；标签再改长就必须同步调那两处。 -->
-            <li v-for="item in NAV_ITEMS" :key="item.key" class="nav-item">
+            <li v-for="item in NAV_ITEMS" :key="item.key" class="nav-item" :data-key="item.key">
               <RouterLink
                 v-magnetic="0.22"
                 :to="item.to"
@@ -673,6 +676,16 @@ watch(
 
 /* 超窄屏（≤345px）：clamp 已把字号压到下限，
    这里不再改内边距 —— 纵向由自适应公式跟着 --nav-h 自动算。 */
+
+/* 六个导航项（Talk 加进来之后）：≤380px 只隐藏 Home。
+   理由：logo 与 Home 指向同一地址，隐藏它**不损失任何可达性**；
+   而 320px 下六项并排必撞 logo（五项时 Projects 版实测只剩 7.3px 余量）。
+   不要改成隐藏别的项，也不要在这里动字号 —— 那是 <=520px 档的事。 */
+@media (max-width: 380px) {
+  .nav-item[data-key='home'] {
+    display: none;
+  }
+}
 
 /* ==================== 主体 ==================== */
 .main {

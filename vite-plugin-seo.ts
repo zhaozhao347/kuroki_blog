@@ -332,6 +332,25 @@ function collectPages(
     ].join('\n'),
   })
 
+  /* ---- 总评论（Talk） ----
+   * 这是站内唯一「内容由访问者产生」的页面：预渲染只能给标题、导语和登录提示。
+   * ★ 把它放进 sitemap 是有意的 —— 它是可被索引的固定 URL；真实评论不进静态块
+   *   （页面挂载后由 SPA 从 /api/talk/comments 拉取），所以爬虫看到的是空态文案。 */
+  list.push({
+    route: '/talk/',
+    title: `总评论 · ${SITE_NAME}`,
+    description: '在「火兰小站」留言：注册一个账号，说说你对文章、项目或这站本身的看法。',
+    type: 'website',
+    lastmod: newest,
+    jsonLd: [
+      { '@type': 'CollectionPage', name: '总评论', url: absUrl(base, '/talk/'), inLanguage: SITE_LANG },
+    ],
+    html: [
+      `<h1>总评论</h1>`,
+      `<p class="seo-summary">想到什么就写下来。登录后即可发言，评论对所有人可见。</p>`,
+    ].join('\n'),
+  })
+
   /* ---- 关于 ---- */
   const about = pages.find((p) => p.meta.slug === 'about')
   if (about) {
