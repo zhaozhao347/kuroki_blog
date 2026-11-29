@@ -130,21 +130,39 @@ function onScrubEnd() {
  *   优先返回拖动比例），所以「手指拖到哪、条就画到哪」与「播放时逐帧前进」
  *   是同一段代码，不会出现两套逻辑各画一半。 */
 let lastPainted = -1
+
+/** 轨道宽度（px）：播放头改用 `translate` 定位，必须先知道像素宽度 */
+let trackW = 0
+const ro = new ResizeObserver(() => {
+  trackW = thumbEl.value?.parentElement?.clientWidth ?? 0
+})
+
 function paintFrame(ratio: number): void {
   if (ratio === lastPainted) return
   lastPainted = ratio
   if (fillEl.value) fillEl.value.style.transform = `scaleX(${ratio})`
-  if (thumbEl.value) thumbEl.value.style.left = `${ratio * 100}%`
+  /* ★★ 播放头用 `translate`（独立变换属性），不用 `left`（2026-11-30，歌词/页面卡顿）：
+     `left: X%` 是**布局属性**，每帧写一次 = 每帧让 `.mb-track` 重新排版（实测 170 次/秒、
+     `Layout` 占了 22ms/s）。而 `translate` 只走合成器。
+     ★ 不能用 `transform`：那个属性被 hover 的 `translateY(-50%) scale()` 占着；
+       两个独立属性会按 translate → rotate → scale → transform 的顺序合成，互不覆盖。 */
+  if (thumbEl.value) thumbEl.value.style.translate = `${ratio * trackW}px 0`
 }
 
 let stopFrame: (() => void) | null = null
 onMounted(() => {
+  const parent = thumbEl.value?.parentElement
+  if (parent) {
+    trackW = parent.clientWidth
+    ro.observe(parent)
+  }
   // 订阅时会立刻回调一次当前值，所以挂载即画出正确位置（不必等第一帧变化）
   stopFrame = onFrameProgress(paintFrame)
 })
 onUnmounted(() => {
   stopFrame?.()
   stopFrame = null
+  ro.disconnect()
 })
 
 </script>
@@ -776,6 +794,8 @@ onUnmounted(() => {
 .mb-thumb {
   position: absolute;
   top: 50%;
+  /* 横向位置由 script 里的 `translate` 逐帧写（不是 left，避免每帧重排） */
+  left: 0;
   width: 9px;
   height: 9px;
   margin-left: -4.5px;
