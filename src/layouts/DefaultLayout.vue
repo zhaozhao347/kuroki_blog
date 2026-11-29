@@ -314,14 +314,6 @@ watch(
             <div class="footer-meta u-small u-muted">
               <span>© {{ year }} 火兰小站</span>
               <span>Vue + Vite 构建</span>
-              <!-- 备案号：工信部要求站底可见、可点（跳到 beian.miit.gov.cn 的查询页）。
-                   ★ 只有这个 <a> 是外链，所以就地写死 target/rel，不走 parseHref 那套校验。 -->
-              <a
-                class="footer-icp"
-                href="https://beian.miit.gov.cn/"
-                target="_blank"
-                rel="noopener noreferrer"
-              >豫ICP备2026008086号</a>
             </div>
           </div>
 
@@ -790,7 +782,7 @@ watch(
   color: var(--text);
 }
 
-/* 版权行：© / 构建方式 / 备案号 挤在一行，窄屏整项折行（不要 nowrap）。
+/* 版权行：© / 构建方式 挤在一行，窄屏整项折行（不要 nowrap）。
    ★ 不用 `·` 分隔符：与上面那排链接（本来就只靠间距）统一，也免得窄屏折行时
    分隔点被孤零零留在行尾。 */
 .footer-meta {
@@ -798,16 +790,6 @@ watch(
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem 0.9rem;
-}
-
-/* 备案号是这一行里唯一的外链：默认跟随 --muted，hover 才提到 --text */
-.footer-icp {
-  color: inherit;
-  transition: color 0.3s ease;
-}
-
-.footer-icp:hover {
-  color: var(--text);
 }
 
 /* 联系方式：15→-1 列 */
