@@ -67,7 +67,7 @@ const props = withDefaults(
     maxlength: 2000,
     disabled: false,
     posting: false,
-    placeholder: '写点什么…支持 Markdown',
+    placeholder: '请给小站来点宝贵意见吧！',
     submitLabel: '发表',
   },
 )

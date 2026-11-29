@@ -347,7 +347,7 @@ function collectPages(
     ],
     html: [
       `<h1>评论</h1>`,
-      `<p class="seo-summary">想到什么就写下来。登录后即可发言，评论对所有人可见。</p>`,
+      `<p class="seo-summary">请给小站来点宝贵意见吧！</p>`,
     ].join('\n'),
   })
 

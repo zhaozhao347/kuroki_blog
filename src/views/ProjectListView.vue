@@ -30,7 +30,7 @@ const count = computed(() => projects.length)
       <span v-if="count" class="u-h4 u-muted">共 {{ count }} 个项目</span>
       <h1 class="u-h1-cn" v-reveal>项目</h1>
       <p class="page-lead u-main u-muted">
-        做过的一些东西：项目、作品、实验。
+        做过的一些有趣东西
       </p>
     </header>
 
