@@ -16,7 +16,7 @@ import { RouterLink } from 'vue-router'
 
     <div class="foot">
       <RouterLink to="/" class="btn">回到首页</RouterLink>
-      <span class="u-h4 u-muted">我的博客</span>
+      <span class="u-h4 u-muted">火兰小站</span>
     </div>
   </div>
 </template>

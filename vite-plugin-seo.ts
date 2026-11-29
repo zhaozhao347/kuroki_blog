@@ -47,7 +47,7 @@ import { PROJECTS } from './vite-plugin-projects.js'
 
 /** 站点根地址（不带尾斜杠）。CI 里没有自定义域名时也用它 —— 站是 kuroki.top */
 const SITE_URL = (process.env.SITE_URL || 'https://kuroki.top').replace(/\/+$/, '')
-const SITE_NAME = '我的博客'
+const SITE_NAME = '火兰小站'
 const SITE_DESC = '记录技术、想法与生活的个人博客'
 const SITE_LANG = 'zh-CN'
 const AUTHOR = 'Kuroki'
