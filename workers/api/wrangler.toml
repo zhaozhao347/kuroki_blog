@@ -67,19 +67,23 @@ id = "200f6ba42b7f42fab85deb011f674a09"
 # ★ 留空等于「谁都能用你的 Worker 代理任意网易云歌曲」，流量吃的是你的额度。
 ALLOWED_IDS = "1311002329,3371533046,1861779056"
 
-# ── 评论（GitHub Issues）────────────────────────────────────────────────
-# 去哪建 OAuth App：GitHub → Settings → Developer settings → OAuth Apps → New。
-#   Homepage URL:              https://kuroki.top
-#   Authorization callback URL: https://api.kuroki.top/auth/callback
+# ── 评论（GitHub App + GitHub Issues）──────────────────────────────────
+# 用 GitHub App（不是 OAuth App）：
+#   1) Settings → Developer settings → GitHub Apps → kurokiblog
+#        Homepage URL:  https://kuroki.top
+#        Callback URL:  https://api.kuroki.top/auth/callback
+#        勾 Request user authorization (OAuth) during installation
+#        权限 Repository permissions → Issues: Read and write
+#   2) Install App → Only select repositories → kuroki_blog
+#   3) Client secrets → Generate a new client secret
 # ★ callback 必须与 Worker 的实际域名一致（GitHub 会逐字比对）。
-# GITHUB_CLIENT_ID = "Ov23li..."
+GITHUB_CLIENT_ID = "Iv23liLs7LjP1bzWArVs"
 # GITHUB_CLIENT_SECRET 用 `npx wrangler secret put GITHUB_CLIENT_SECRET` 写。
 
 # 评论存在哪个仓库的哪个 Issue 里（owner/repo + Issue 编号）。
-# ★ 这个 Issue 建议单独建、标题就叫「评论」，别和别的 Issue 混用 ——
-#   Worker 会把它的**全部评论**当成站内评论展示。
-# GITHUB_REPO = "zhaozhao347/kuroki_blog"
-# GITHUB_ISSUE = "1"
+# ★ 这个 Issue 的**全部评论**就是站内评论池，别和别的 Issue 混用。
+GITHUB_REPO = "zhaozhao347/kuroki_blog"
+GITHUB_ISSUE = "1"
 
 # 会话签名密钥（HMAC-SHA256）。**必须是随机长字符串**，换掉 = 所有人重新登录：
 #   npx wrangler secret put SESSION_SECRET
