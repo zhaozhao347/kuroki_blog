@@ -44,7 +44,7 @@ import worker from '../workers/api/src/index.js'
 import { handleMusicRequest } from '../workers/api/src/netease.js'
 import { CACHE_TTL_S as STEAM_CACHE_TTL_S, handleSteamRequest } from '../workers/api/src/steam.js'
 import type { SteamCache } from '../workers/api/src/steam.js'
-import type { TalkKV } from '../workers/api/src/talk.js'
+import type { MockStore } from '../workers/api/src/talk.js'
 import { handleViewsRequest } from '../workers/api/src/views.js'
 import type { ViewsKV } from '../workers/api/src/views.js'
 
@@ -103,65 +103,43 @@ function memoryCache(ttlSeconds: number): SteamCache {
 }
 
 /**
- * dev 版「带持久化」的 KV：一个 JSON 文件（默认 `.dev-data/talk-kv.json`）。
+ * dev 版评论存储：一个 JSON 数组文件（默认 `.dev-data/talk-mock.json`）。
  *
- * ★ 为什么不用进程内存：账号/评论是**要跨重启看效果**的东西 —— 改个样式重启 dev
- *   就丢账号，得重新注册、重新收（回显）验证码，调试体验太差。
- * ★ 为什么不跑 `wrangler dev`：那要多开一个进程、还要在本地建 namespace；
- *   这里只要满足 `TalkKV` 的那四个方法就能跑，接口与线上一致（键值语义不变）。
- * ★ 实现是**同步读写整个文件**：个人站量级（几千条评论）只有几十 KB，
- *   简单比性能重要。真到写不动的时候，说明该换 D1 了。
+ * ★ 2026-11-29 换成 GitHub Issues 之后，生产**没有任何数据库**；
+ *   dev 里也不能真的去 GitHub 写评论（没有登录态、还会污染真 Issue），
+ *   所以这里只在 `TALK_MOCK=1` 时提供一个文件存储 + 假登录，
+ *   让「登录 → 发评论 → 刷新还在 → 删除」这条完整链路能在本地跑通。
+ * ★ 接口刻意做得极窄（read / add / remove 三项）：它只服务 mock 分支，
+ *   不假装自己是 KV，也不进生产代码路径。
  */
-function fileKV(file: string): TalkKV & ViewsKV {
-  type Data = Record<string, { value: string; exp: number | null }>
+function mockTalkStore(file: string): MockStore {
+  type Comment = Record<string, unknown>
 
-  const load = (): Data => {
+  const load = (): Comment[] => {
     try {
-      return JSON.parse(readFileSync(file, 'utf8')) as Data
+      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+      return Array.isArray(parsed) ? (parsed as Comment[]) : []
     } catch {
-      return {}
+      return []
     }
   }
 
-  let data = load()
-
-  const save = () => {
+  const save = (items: Comment[]) => {
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(data), 'utf8')
-  }
-
-  /** 惰性过期：读的时候判断，顺便删掉 */
-  const alive = (key: string) => {
-    const item = data[key]
-    if (!item) return null
-    if (item.exp != null && item.exp < Date.now()) {
-      delete data[key]
-      return null
-    }
-    return item.value
+    writeFileSync(file, JSON.stringify(items, null, 2), 'utf8')
   }
 
   return {
-    async get(key: string) {
-      return alive(key)
+    async read() {
+      return load()
     },
-    async put(key: string, value: string, options?: { expirationTtl?: number }) {
-      data[key] = {
-        value,
-        exp: options?.expirationTtl ? Date.now() + options.expirationTtl * 1000 : null,
-      }
-      save()
+    async add(comment) {
+      const items = load()
+      items.push(comment)
+      save(items)
     },
-    async delete(key: string) {
-      delete data[key]
-      save()
-    },
-    async list(options: { prefix: string; limit?: number }) {
-      const names = Object.keys(data)
-        .filter((key) => key.startsWith(options.prefix) && alive(key) != null)
-        .sort()
-        .slice(0, options.limit ?? 1000)
-      return { keys: names.map((name) => ({ name })), list_complete: true }
+    async remove(id) {
+      save(load().filter((item) => String(item.id) !== id))
     },
   }
 }
@@ -325,21 +303,20 @@ export default function apiDevProxy(): Plugin {
         )
       })
 
-      /* ───── 账号 + 总评论（`/api/auth/*`、`/api/talk/*`）─────
+      /* ───── 评论（`/api/auth/*`、`/api/talk/*`）─────
          ★ 这里**直接调用 Worker 的 fetch**，不另写路由：线上与 dev 共用
            `src/index.js` 的分发、`http.js` 的 CORS 与 `talk.js` 的全部逻辑。
-           唯一被替换的是存储 —— 线上是 KV，dev 是这个 JSON 文件。
+           唯一被替换的是存储与登录态 —— 线上是 GitHub Issues + GitHub OAuth，
+           dev 是本地 JSON 文件 + 假登录（TALK_MOCK=1）。
          ★ 挂载点是 `/api`（不是 `/auth` / `/talk`），因为这个 Worker 的契约里，
            前端固定请求同源 `/api/*`。 */
       installDevCachesShim()
-      const talkKV = fileKV(resolve(server.config.root, '.dev-data/talk-kv.json'))
       const talkEnv = {
-        VIEWS: viewsKV,
-        COMMENTS: talkKV,
-        ADMIN_EMAILS: env.ADMIN_EMAILS ?? process.env.ADMIN_EMAILS ?? '',
-        /* 默认打开：没接真实邮件服务之前，验证码直接回显在响应里。
-           想模拟线上（没有 devCode），`.env.local` 里写 TALK_DEV_ECHO=0 */
-        TALK_DEV_ECHO: env.TALK_DEV_ECHO ?? process.env.TALK_DEV_ECHO ?? '1',
+        TALK_MOCK: '1',
+        MOCK_STORE: mockTalkStore(resolve(server.config.root, '.dev-data/talk-mock.json')),
+        /* 只在本地用；生产必须换成随机密钥（见 wrangler.toml 注释） */
+        SESSION_SECRET: 'dev-only-session-secret-please-replace-in-production',
+        SITE_URL: env.SITE_URL ?? process.env.SITE_URL ?? 'http://localhost:5173',
       }
 
       server.middlewares.use('/api', (req, res) => {

@@ -339,7 +339,7 @@ function collectPages(
   list.push({
     route: '/talk/',
     title: `评论 · ${SITE_NAME}`,
-    description: '在「火兰小站」留言：注册一个账号，说说你对文章、项目或这站本身的看法。',
+    description: '在「火兰小站」留言：用 GitHub 登录后说说你对文章、项目或这站本身的看法。',
     type: 'website',
     lastmod: newest,
     jsonLd: [
