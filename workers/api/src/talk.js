@@ -77,8 +77,9 @@ class Fail extends Error {
  * @param {string} code
  * @param {string} message
  */
-function fail(status, code, message) {
-  return new Fail(json({ error: code, message }, { status, headers: NO_STORE }))
+function fail(status, code, message, details) {
+  const payload = details ? { error: code, message, details } : { error: code, message }
+  return new Fail(json(payload, { status, headers: NO_STORE }))
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
@@ -288,7 +289,13 @@ async function loadComments(env) {
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const res = await github(`${path}?per_page=100&page=${page}`, { token })
     if (res.status === 404) throw fail(503, 'issue-not-found', '评论用的 Issue 还不存在。')
-    if (!res.ok) throw fail(503, 'github-error', 'GitHub 暂时没有响应，稍后再试。')
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '')
+      throw fail(503, 'github-error', 'GitHub 暂时没有响应，稍后再试。', {
+        upstream: res.status,
+        body: detail.slice(0, 400),
+      })
+    }
     const batch = await res.json()
     if (!Array.isArray(batch) || batch.length === 0) break
     for (const comment of batch) items.push(publicComment(comment, env))
