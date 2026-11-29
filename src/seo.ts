@@ -24,7 +24,7 @@ import { findProject } from '@/projects'
 
 /** 站点根地址（不带尾斜杠）。改了这里要同步 `vite-plugin-seo.ts` 的 SITE_URL */
 const SITE_URL = 'https://kuroki.top'
-const SITE_NAME = '我的博客'
+const SITE_NAME = '火兰小站'
 const SITE_DESC = '记录技术、想法与生活的个人博客'
 const AUTHOR = 'Kuroki'
 const DEFAULT_IMAGE = `${SITE_URL}/apple-touch-icon.png`

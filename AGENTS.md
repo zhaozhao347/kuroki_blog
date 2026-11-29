@@ -632,7 +632,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   （**相对视口**，用 grid 列跨度会相对容器居中、实测偏右 752px）；
   ≤520px 切到 `space-between` —— 绝不能用「绝对定位居中」，窄屏必撞。
 ★ **当前页不加任何样式**（见 §6.8）。
-★ **页脚**（同一组件，`v-if="!isHome"` —— 首页不能有可滚动量）：链接行 + `.footer-meta`（`© 年份 我的博客` / `Vue + Vite 构建` / 备案号 `豫ICP备2026008086号`）。
+★ **页脚**（同一组件，`v-if="!isHome"` —— 首页不能有可滚动量）：链接行 + `.footer-meta`（`© 年份 火兰小站` / `Vue + Vite 构建` / 备案号 `豫ICP备2026008086号`）。
   备案号是 `.footer-icp`，跳到 `https://beian.miit.gov.cn/`；target/rel **就地写死**（它是全站唯一手写的外链，不走 `parseHref`）。
   三项只靠 `gap` 分隔、**不用 `·`** —— 窄屏折行时分隔点会被孤零零留在行尾（390px 实测两行），与上面那排链接的观感也才一致。
 
@@ -1669,6 +1669,10 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
   爬虫读得到。别给它写「还原视觉」的样式，`[data-seo-static]` 那套只是无 JS 时的兜底底色。
 ★ 两处 meta 规则**必须同口径**：`src/seo.ts` 的 `applyRouteSeo` 与 `vite-plugin-seo.ts` 的 `collectPages`。
   改一个页面/字段就两边一起改，否则「爬虫看到的」和「用户看到的」title 会不一致。
+★ **站点名在 6 个文件里**（2026-11-29 由「我的博客」改为「火兰小站」，用户 m00547：品牌词对 SEO 更好）：
+  `index.html`（`<title>` + RSS 的 `title` 属性）、`vite-plugin-seo.ts` 的 `SITE_NAME`、`src/seo.ts` 的 `SITE_NAME`、
+  `src/layouts/DefaultLayout.vue` 页脚、`public/404.html` 的 `<title>`、`src/views/NotFoundView.vue`。
+  改名要一次改全 —— 漏一处就会出现「文章 · 火兰小站」配页脚「© 我的博客」的分叉。
 ★ `router.afterEach` 里对 `@/seo` 用**动态 import**：静态引入会把 posts / pages / projects 虚拟模块
   拽进入口 chunk，破首屏 88 KB gz 预算（现在它是 1.75 KB gz 的独立懒 chunk）。
 ★ 图片 URL 由 `buildAssetIndex` 扫 `dist/assets` 文件名、按 `<stem>-<hash><ext>` 前缀匹配；

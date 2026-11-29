@@ -309,7 +309,7 @@ watch(
               </li>
             </ul>
             <div class="footer-meta u-small u-muted">
-              <span>© {{ year }} 我的博客</span>
+              <span>© {{ year }} 火兰小站</span>
               <span>Vue + Vite 构建</span>
               <!-- 备案号：工信部要求站底可见、可点（跳到 beian.miit.gov.cn 的查询页）。
                    ★ 只有这个 <a> 是外链，所以就地写死 target/rel，不走 parseHref 那套校验。 -->
