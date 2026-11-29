@@ -18,6 +18,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommentComposer from '@/components/CommentComposer.vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import NextButton from '@/components/NextButton.vue'
 import { useTalk, TalkError, type TalkComment } from '@/composables/talk'
 
 const {
@@ -336,6 +337,11 @@ onBeforeUnmount(stopObserving)
     <p v-else-if="comments.length > 2" class="talk-end u-small u-muted">到底了。</p>
 
     <div class="u-section-space"></div>
+
+    <!-- 下一屏：与首页 hero 同款排版（见 components/NextButton.vue） -->
+    <div class="page-next">
+      <NextButton />
+    </div>
   </div>
 </template>
 

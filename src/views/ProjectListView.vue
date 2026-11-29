@@ -19,6 +19,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { projects, projectsErrors } from '@/projects'
+import NextButton from '@/components/NextButton.vue'
 
 const count = computed(() => projects.length)
 </script>
@@ -74,6 +75,11 @@ const count = computed(() => projects.length)
     </p>
 
     <div class="u-section-space"></div>
+
+    <!-- 下一屏：与首页 hero 同款排版（见 components/NextButton.vue） -->
+    <div class="page-next">
+      <NextButton />
+    </div>
   </div>
 </template>
 
