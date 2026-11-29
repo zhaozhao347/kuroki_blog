@@ -62,6 +62,8 @@ const MAX_COMMENTS = MAX_PAGES * 100
 const CACHE_TTL_MS = 20_000
 const NO_STORE = { 'cache-control': 'no-store' }
 const USER_AGENT = 'kuroki-blog-talk'
+/** 头像请求的边长：页面显示 40px，给 2x 存图；GitHub 会按这个值缩好再回 */
+const AVATAR_SIZE = 96
 
 /** 业务异常：带一个已经构造好的 Response，最外层统一 catch 成响应 */
 class Fail extends Error {
@@ -239,6 +241,18 @@ function isAdmin(env, login) {
 }
 
 /**
+ * GitHub 的头像原图可能很大（几百 KB），列表里却只显示 40px。
+ * 用 GitHub 自己的 `s=` 参数让 CDN 直接给缩略图 —— 不改这里的话，
+ * 一页 30 条评论就是 30 张原图，滚动会卡。
+ * @param {string} url
+ * @param {number} size
+ */
+function sizedAvatar(url, size) {
+  if (!url) return ''
+  return `${url}${url.includes('?') ? '&' : '?'}s=${size}`
+}
+
+/**
  * GitHub 的 comment → 本站的公开形态。
  * 只暴露渲染需要的字段；`email` 之类就算有也绝不带出去。
  * @param {Record<string, any>} comment
@@ -251,7 +265,7 @@ function publicComment(comment, env) {
     body: String(comment.body || ''),
     login,
     name: comment.user?.name || '',
-    avatar: comment.user?.avatar_url || '',
+    avatar: sizedAvatar(comment.user?.avatar_url || '', AVATAR_SIZE),
     createdAt: comment.created_at || '',
     url: comment.html_url || '',
     admin: isAdmin(env, login),
@@ -426,7 +440,7 @@ async function handleAuth(request, env) {
     const session = await issueSession(env.SESSION_SECRET, {
       login: ghUser.login,
       name: ghUser.name || '',
-      avatar: ghUser.avatar_url || '',
+      avatar: sizedAvatar(ghUser.avatar_url || '', AVATAR_SIZE),
       id: ghUser.id,
       gh: ghToken,
     })
