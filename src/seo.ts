@@ -226,6 +226,19 @@ export function applyRouteSeo(to: RouteLocationNormalized): void {
       return
     }
 
+    /* 评论：内容由访问者产生，这里只给固定标题/导语（与 vite-plugin-seo.ts 同口径） */
+    case 'talk': {
+      applySeo({
+        title: `评论 · ${SITE_NAME}`,
+        description: '在「火兰小站」留言：注册一个账号，说说你对文章、项目或这站本身的看法。',
+        route: '/talk/',
+        jsonLd: [
+          { '@type': 'CollectionPage', name: '评论', url: siteUrl('/talk/'), inLanguage: 'zh-CN' },
+        ],
+      })
+      return
+    }
+
     case 'about': {
       const page = findPage('about')
       if (!page) return applyNotFound(to)

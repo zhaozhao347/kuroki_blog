@@ -29,6 +29,7 @@
       改 hero 逐字浮水 / 播放律动先读 §5.18（只 hero、逐字栅格化会掉到个位数 fps）
       动 AppLoader 时序 / 首屏空白 / 水体初始化先读 §5.14（clip-path 打字机 + warm-up 闸门 + boot.ts）
       改 SEO / 预渲染 / head 先读 §5.19（canonical 尾斜杠 + 两处 meta 必须同口径）
+      改评论 / 账号 / 鉴权 / 限流先读 §5.20（Bearer 不用 Cookie + 评论无索引 + 上线三件事）
 ```
 
 **当前状态**：
@@ -1681,9 +1682,52 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
 ★ `content/pages/about.md` **正文为空**，内容全在 frontmatter（name / tagline / links / cover）⇒
   about 的静态块靠 frontmatter 渲染，加新字段记得两处同步。
 
----
+### 5.20 评论（/talk）：邮箱账号 + 无状态鉴权 + Cloudflare KV（2026-11-29）
 
-## 6. 陷阱清单（改动前扫一眼）
+背景（用户 m00656）：要一个**评论**功能（页面就叫「评论」，不叫「总评论」，见 m00965），
+账号/鉴权「相对完善」，邮箱登录，架构保持 serverless，持久化用 CF 的 KV。澄清后定了四件事：
+**独立页面 `/talk` + 导航新增**（不是文章底部）、**邮箱 + 密码 + 注册验证码**、
+**先不接真实邮件（dev 回显验证码）**、**先本地跑通，暂不部署 Worker**。
+
+| 件 | 作用 |
+| --- | --- |
+| `workers/api/src/talk.js` | 全部后端：`/api/auth/*`（code / register / login / logout / me / password / reset）+ `/api/talk/*`（列表 / 发 / 删） |
+| `workers/api/src/http.js` | 路由表加 auth / talk；CORS 放行 `DELETE` 与 `Authorization`（Bearer 无 cookie ⇒ `*` 仍安全） |
+| `workers/api/src/index.js` | `case 'auth'` / `case 'talk'` —— **不进** edgeCached |
+| `src/composables/talk.ts` | 前端契约层：token 读写、401 自动登出、评论 CRUD、`TalkError`（status + code + 中文 message） |
+| `src/views/TalkView.vue` | 登录 / 注册 / 重置三态共用一个表单 + 身份条 + 评论框 + 列表（正文交给 `MarkdownRenderer`） |
+| `plugins/vite-plugin-api-proxy.ts` | dev 把 `/api/*` **直接喂给同一个 Worker**（`worker.fetch`），存储换成 `fileKV('.dev-data/talk-kv.json')` |
+| `src/router/index.ts` + `DefaultLayout.vue` | `/talk` 路由 + NAV_ITEMS 第 6 项 `Talk`（≤380px 隐藏 Home，logo 即首页入口） |
+| `vite-plugin-seo.ts` + `src/seo.ts` | `/talk/` 的预渲染与运行时 head（§5.19 的同口径规则同样适用） |
+
+★ **dev 与线上共用同一份业务逻辑**：插件不是「另写一套 mock」，而是
+  `worker.fetch(request, talkEnv, { waitUntil })`。所以路由、CORS、限流、错误文案
+  在本地和线上逐字一致，只换存储（fileKV ↔ 真 KV）。改 `workers/api/src/*.js` 后 Vite 会自己重启。
+★ **token 放 `localStorage` + `Authorization: Bearer`，不用 Cookie**：cookie 会自动随请求发出，
+  得再配 SameSite / CSRF token；Bearer 只在本站 JS 主动加，天然没有 CSRF 面。
+  代价是 XSS 能偷 token ⇒ **评论正文必须走 `MarkdownRenderer`**（`html:false` + DOMPurify），
+  不许自己拼 HTML、不许裸 `v-html`。
+★ **评论没有 index 数组**：key 是 `c:<14 位毫秒>:<rand>`，列表走 `kv.list({prefix:'c:'})`
+  （`LIST_CAP=500`，页大小 30、游标是 offset）。别为了「分页快」加 read-modify-write 的索引 ——
+  KV 最终一致 + 并发写会直接丢评论。
+★ **客户端权限只是显示层**：`canDelete()` 决定按钮出不出现，服务端仍按
+  「本人 or `ADMIN_EMAILS`」再判一次。改权限别只改前端。
+★ 密码 PBKDF2-SHA256（120k 迭代、16 字节盐、`pbkdf2$iter$salt$hash`）；会话 32 字节随机 token、TTL 30 天；
+  验证码 6 位、10 分钟、60 秒冷却、最多试 5 次；限流全是 KV 固定窗口（发码 / 注册 / 登录 / 改密 / 发评论）。
+
+★★ **上线前必须补齐三件，缺一不可**（现在都还没做）：
+  1. `wrangler.toml` 里 `[[kv_namespaces]] binding="COMMENTS"`（`npx wrangler kv namespace create COMMENTS`）；
+  2. `TALK_DEV_ECHO = "0"` —— 为 `1` 时 `/api/auth/code` 会把验证码直接回给调用方，等于谁都能注册；
+  3. `issueCode()` 里的发信段换成真实服务（Resend / MailChannels 之类）—— 现在只在响应里回显 `devCode`。
+  另外：**先 deploy Worker，再推前端**。反了的话 `/talk` 的每个 API 都是 503，页面看着像坏了。
+
+★ 本地验收（2026-11-29，dev 5173 + 无头 Edge）：注册（读 `.dev-code`）→ 发评论 → 刷新后
+  token 从 localStorage 恢复、评论仍在 → 删除（两次点击确认，`DELETE` 200）→ 退出（token 清空）；
+  6 项导航在 390px 无横向溢出、320px 隐藏 Home；控制台 0 错误。
+  ⚠️ 整页 reload 会重播 `AppLoader`，自动化点击要等遮罩消失（遮罩是 `position: fixed` 且 z-index 很高，
+  点早了什么按钮都点不动 —— 这不是按钮的 bug）。
+
+
 ### 6.1 TS 6 弃用 `baseUrl`
 报 TS5101。删掉 `baseUrl`，`paths` 写 `"@/*": ["./src/*"]`。
 

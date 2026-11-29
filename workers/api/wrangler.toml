@@ -55,12 +55,30 @@ routes = [
 binding = "VIEWS"
 id = "200f6ba42b7f42fab85deb011f674a09"
 
+# 总评论（/talk）：账号、验证码、会话、评论全部落在这个 namespace。
+# ★ 本地 dev 不需要它 —— `plugins/vite-plugin-api-proxy.ts` 用
+#   `.dev-data/talk-kv.json` 模拟了同一套 KV 接口（get/put/delete/list）。
+#   真要上线时：创建 → 把打印的 id 填进来 → 重新 deploy。
+#   npx wrangler kv namespace create COMMENTS
+# 没绑定时的表现：`/api/auth/*` 与 `/api/talk/*` 全部回 503 并说明缺 COMMENTS，
+# 而不是静默失败（见 workers/api/src/talk.js 的 kvOf()）。
+# [[kv_namespaces]]
+# binding = "COMMENTS"
+# id = "<npx wrangler kv namespace create COMMENTS 打印的 id>"
+
 [vars]
 # 只允许这些网易云歌曲 id 走这个代理（逗号分隔）。
 # ★★ 必须与 `src/playlist.ts` 里的 `songs[].id` 保持一致 ——
 #    前端列了歌、这里没放行，表现是「点了播放没反应」（网络面板里 403）。
 # ★ 留空等于「谁都能用你的 Worker 代理任意网易云歌曲」，流量吃的是你的额度。
 ALLOWED_IDS = "1311002329,3371533046,1861779056"
+
+# 总评论的管理员邮箱（逗号分隔）：可以删除任何人的评论；留空 = 只能删自己的。
+# ADMIN_EMAILS = "you@example.com"
+
+# ★ 生产**必须**是 0：为 1 时 `/api/auth/code` 会把验证码直接写进响应（devCode），
+#   等于任何知道邮箱的人都能注册。本地 dev 由插件默认注入 "1"。
+TALK_DEV_ECHO = "0"
 
 # Steam：填 17 位 steamID64。用 ResolveVanityURL 换一次就贴死在这里，
 # 省掉每次请求都解析一遍 vanity 名：

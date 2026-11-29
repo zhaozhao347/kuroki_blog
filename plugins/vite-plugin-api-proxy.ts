@@ -32,15 +32,19 @@
  * ★ 改 `workers/api/src/*.js` 之后如果没生效：重启 dev（那些文件是 vite.config.ts
  *   的依赖，多数情况下 Vite 会自己重启，但不保证）。
  */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ServerResponse } from 'node:http'
 import type { Connect, Plugin } from 'vite'
 import { loadEnv } from 'vite'
 
+import worker from '../workers/api/src/index.js'
 import { handleMusicRequest } from '../workers/api/src/netease.js'
 import { CACHE_TTL_S as STEAM_CACHE_TTL_S, handleSteamRequest } from '../workers/api/src/steam.js'
 import type { SteamCache } from '../workers/api/src/steam.js'
+import type { TalkKV } from '../workers/api/src/talk.js'
 import { handleViewsRequest } from '../workers/api/src/views.js'
 import type { ViewsKV } from '../workers/api/src/views.js'
 
@@ -98,6 +102,112 @@ function memoryCache(ttlSeconds: number): SteamCache {
   }
 }
 
+/**
+ * dev 版「带持久化」的 KV：一个 JSON 文件（默认 `.dev-data/talk-kv.json`）。
+ *
+ * ★ 为什么不用进程内存：账号/评论是**要跨重启看效果**的东西 —— 改个样式重启 dev
+ *   就丢账号，得重新注册、重新收（回显）验证码，调试体验太差。
+ * ★ 为什么不跑 `wrangler dev`：那要多开一个进程、还要在本地建 namespace；
+ *   这里只要满足 `TalkKV` 的那四个方法就能跑，接口与线上一致（键值语义不变）。
+ * ★ 实现是**同步读写整个文件**：个人站量级（几千条评论）只有几十 KB，
+ *   简单比性能重要。真到写不动的时候，说明该换 D1 了。
+ */
+function fileKV(file: string): TalkKV & ViewsKV {
+  type Data = Record<string, { value: string; exp: number | null }>
+
+  const load = (): Data => {
+    try {
+      return JSON.parse(readFileSync(file, 'utf8')) as Data
+    } catch {
+      return {}
+    }
+  }
+
+  let data = load()
+
+  const save = () => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify(data), 'utf8')
+  }
+
+  /** 惰性过期：读的时候判断，顺便删掉 */
+  const alive = (key: string) => {
+    const item = data[key]
+    if (!item) return null
+    if (item.exp != null && item.exp < Date.now()) {
+      delete data[key]
+      return null
+    }
+    return item.value
+  }
+
+  return {
+    async get(key: string) {
+      return alive(key)
+    },
+    async put(key: string, value: string, options?: { expirationTtl?: number }) {
+      data[key] = {
+        value,
+        exp: options?.expirationTtl ? Date.now() + options.expirationTtl * 1000 : null,
+      }
+      save()
+    },
+    async delete(key: string) {
+      delete data[key]
+      save()
+    },
+    async list(options: { prefix: string; limit?: number }) {
+      const names = Object.keys(data)
+        .filter((key) => key.startsWith(options.prefix) && alive(key) != null)
+        .sort()
+        .slice(0, options.limit ?? 1000)
+      return { keys: names.map((name) => ({ name })), list_complete: true }
+    },
+  }
+}
+
+/**
+ * Node 里没有 `caches.default`（那是 Workers 的 Cache API）。
+ * Worker 的 `/views`、`/steam` 会用它做边缘缓存 —— dev 里给一个永远 miss 的空壳，
+ * 让同一份代码能原样跑起来。
+ */
+function installDevCachesShim() {
+  const host = globalThis as unknown as {
+    caches?: { default?: { match: Function; put: Function; delete: Function } }
+  }
+  if (host.caches?.default) return
+  host.caches = {
+    default: {
+      async match() {
+        return undefined
+      },
+      async put() {},
+      async delete() {},
+    },
+  }
+}
+
+/**
+ * 把 Node 的请求体读完（POST/PUT/DELETE 才有）。
+ *
+ * ★ 必须限长：没有 `content-length` 的 chunked 请求也能把内存吃光。
+ *   本站的请求体只有「登录 / 注册 / 一条评论」，64 KB 已经非常宽裕。
+ */
+async function readRequestBody(req: Connect.IncomingMessage): Promise<Uint8Array | undefined> {
+  const method = (req.method ?? 'GET').toUpperCase()
+  if (method === 'GET' || method === 'HEAD') return undefined
+
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buf.length
+    if (size > 64 * 1024) throw new Error('请求体超过 64 KB，dev 中间件已拒绝')
+    chunks.push(buf)
+  }
+  return chunks.length ? new Uint8Array(Buffer.concat(chunks)) : undefined
+}
+
 /** Node 的 req/res 与 fetch 的 Request/Response 之间只做这些翻译 */
 async function serve(
   mount: string,
@@ -117,7 +227,12 @@ async function serve(
        （这里收到的是 '/stream?id=…'），所以要把它拼回来 —— 端点路由
        是按完整路径匹配的，拼错了会变成 404。 */
     const url = new URL(`${mount}${req.url ?? ''}`, 'http://localhost')
-    const request = new Request(url, { method: req.method ?? 'GET', headers })
+    const body = await readRequestBody(req)
+    const request = new Request(url, {
+      method: req.method ?? 'GET',
+      headers,
+      body,
+    })
 
     const response = await handler(request)
 
@@ -205,6 +320,32 @@ export default function apiDevProxy(): Plugin {
         void serve(
           '/steam',
           (request) => handleSteamRequest(request, steamEnv, { cache: steamCache }),
+          req,
+          res,
+        )
+      })
+
+      /* ───── 账号 + 总评论（`/api/auth/*`、`/api/talk/*`）─────
+         ★ 这里**直接调用 Worker 的 fetch**，不另写路由：线上与 dev 共用
+           `src/index.js` 的分发、`http.js` 的 CORS 与 `talk.js` 的全部逻辑。
+           唯一被替换的是存储 —— 线上是 KV，dev 是这个 JSON 文件。
+         ★ 挂载点是 `/api`（不是 `/auth` / `/talk`），因为这个 Worker 的契约里，
+           前端固定请求同源 `/api/*`。 */
+      installDevCachesShim()
+      const talkKV = fileKV(resolve(server.config.root, '.dev-data/talk-kv.json'))
+      const talkEnv = {
+        VIEWS: viewsKV,
+        COMMENTS: talkKV,
+        ADMIN_EMAILS: env.ADMIN_EMAILS ?? process.env.ADMIN_EMAILS ?? '',
+        /* 默认打开：没接真实邮件服务之前，验证码直接回显在响应里。
+           想模拟线上（没有 devCode），`.env.local` 里写 TALK_DEV_ECHO=0 */
+        TALK_DEV_ECHO: env.TALK_DEV_ECHO ?? process.env.TALK_DEV_ECHO ?? '1',
+      }
+
+      server.middlewares.use('/api', (req, res) => {
+        void serve(
+          '/api',
+          (request) => worker.fetch(request, talkEnv, { waitUntil: () => {} }),
           req,
           res,
         )
