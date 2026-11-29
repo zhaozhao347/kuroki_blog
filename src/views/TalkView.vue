@@ -15,7 +15,8 @@
  *   它是站内唯一「markdown → 安全 HTML」的通道（html:false + DOMPurify）。
  *   评论是用户输入，**绝不能**自己拼 HTML 或直接 v-html。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import CommentComposer from '@/components/CommentComposer.vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { useTalk, TalkError, type TalkComment } from '@/composables/talk'
 
@@ -37,12 +38,15 @@ const comments = ref<TalkComment[]>([])
 const total = ref(0)
 const nextCursor = ref<string | null>(null)
 const loading = ref(true)
+const loadingMore = ref(false)
 const listError = ref('')
 const error = ref('')
 const notice = ref('')
 const draft = ref('')
 const posting = ref(false)
 const pendingDelete = ref(0)
+const sentinel = ref<HTMLElement | null>(null)
+let observer: IntersectionObserver | null = null
 
 /**
  * 服务端错误 → 页面文案。
@@ -76,8 +80,9 @@ async function loadFirst() {
 }
 
 async function loadMore() {
-  if (!nextCursor.value || loading.value) return
-  loading.value = true
+  if (!nextCursor.value || loadingMore.value || loading.value) return
+  loadingMore.value = true
+  listError.value = ''
   try {
     const page = await fetchComments(nextCursor.value)
     comments.value = [...comments.value, ...page.items]
@@ -86,9 +91,38 @@ async function loadMore() {
   } catch (e) {
     listError.value = friendlyError(e, '加载更多失败')
   } finally {
-    loading.value = false
+    loadingMore.value = false
   }
 }
+
+/* 滚动到列表底部就自动翻页：评论可能很多，别让人一直点「加载更多」 */
+function stopObserving() {
+  observer?.disconnect()
+  observer = null
+}
+
+function startObserving() {
+  stopObserving()
+  if (!sentinel.value) return
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadMore()
+    },
+    { rootMargin: '600px 0px' },
+  )
+  observer.observe(sentinel.value)
+}
+
+watch(
+  () => sentinel.value,
+  (el) => {
+    if (el) {
+      void nextTick(startObserving)
+    } else {
+      stopObserving()
+    }
+  },
+)
 
 async function submitComment() {
   const body = draft.value.trim()
@@ -165,6 +199,8 @@ onMounted(async () => {
   }
   await loadFirst()
 })
+
+onBeforeUnmount(stopObserving)
 </script>
 
 <template>
@@ -222,7 +258,7 @@ onMounted(async () => {
     <!-- ───────── 已登录：身份条 ───────── -->
     <section v-else class="who" aria-label="当前账号">
       <div class="who-main">
-        <img v-if="user?.avatar" class="who-avatar" :src="user.avatar" :alt="user.login" width="28" height="28" />
+        <img v-if="user?.avatar" class="who-avatar" :src="user.avatar" :alt="user.login" width="36" height="36" />
         <a
           class="who-name u-h4"
           :href="`https://github.com/${user?.login}`"
@@ -248,27 +284,16 @@ onMounted(async () => {
     </section>
 
     <!-- ───────── 评论框 ───────── -->
-    <form class="composer" @submit.prevent="submitComment">
-      <label class="sr-only" for="talk-draft">写评论</label>
-      <textarea
-        id="talk-draft"
-        v-model="draft"
-        rows="3"
-        maxlength="2000"
-        :placeholder="isLoggedIn ? '写点什么…支持 Markdown' : '登录后就能在这里发言'"
-        :disabled="!isLoggedIn || posting"
-      ></textarea>
-      <div class="composer-foot">
-        <span class="u-small u-muted">{{ draft.length }} / 2000</span>
-        <button
-          class="btn btn-strong u-small"
-          type="submit"
-          :disabled="!isLoggedIn || !draft.trim() || posting"
-        >
-          {{ posting ? '发送中…' : '发表' }}
-        </button>
-      </div>
-    </form>
+    <CommentComposer
+      v-model="draft"
+      class="talk-composer"
+      :maxlength="2000"
+      :posting="posting"
+      :disabled="!isLoggedIn"
+      :placeholder="isLoggedIn ? '写点什么…支持 Markdown 和表情' : '登录后就能在这里发言'"
+      :submit-label="isLoggedIn ? '发表' : '发表'"
+      @submit="submitComment"
+    />
 
     <!-- ───────── 列表 ───────── -->
     <p v-if="listError" class="talk-note is-error" role="alert">{{ listError }}</p>
@@ -281,9 +306,10 @@ onMounted(async () => {
             class="item-avatar"
             :src="comment.avatar"
             :alt="comment.login"
-            width="22"
-            height="22"
+            width="40"
+            height="40"
             loading="lazy"
+            decoding="async"
           />
           <a
             class="item-name"
@@ -320,11 +346,11 @@ onMounted(async () => {
       </span>
     </p>
 
-    <div v-if="nextCursor" class="talk-more">
-      <button class="btn u-small" type="button" :disabled="loading" @click="loadMore">
-        {{ loading ? '加载中…' : '加载更多' }}
-      </button>
+    <!-- 滚动到这里自动翻页；没有下一页时整块消失 -->
+    <div v-if="nextCursor" ref="sentinel" class="talk-more" aria-hidden="true">
+      <span class="u-small u-muted">{{ loadingMore ? '加载更多…' : '继续向下滚动' }}</span>
     </div>
+    <p v-else-if="comments.length > 2" class="talk-end u-small u-muted">到底了。</p>
 
     <div class="u-section-space"></div>
   </div>
@@ -473,46 +499,8 @@ onMounted(async () => {
 }
 
 /* 评论框 */
-.composer {
+.talk-composer {
   margin-top: 1.25rem;
-  border: 1px solid var(--talk-edge);
-  border-radius: 14px;
-  background: var(--talk-card);
-  padding: 0.85rem;
-}
-
-.composer textarea {
-  width: 100%;
-  padding: 0.35rem 0.15rem;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  line-height: 1.6;
-  resize: vertical;
-  min-height: 4.5rem;
-}
-
-.composer textarea::placeholder {
-  color: color-mix(in srgb, var(--text) 45%, transparent);
-}
-
-.composer textarea:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--text) 70%, transparent);
-  outline-offset: 2px;
-}
-
-.composer textarea:disabled {
-  cursor: not-allowed;
-  opacity: 0.7;
-}
-
-.composer-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-top: 0.5rem;
 }
 
 /* 列表 */
@@ -531,7 +519,7 @@ onMounted(async () => {
 
 .item-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.6rem;
   margin-bottom: 0.45rem;
 }
@@ -540,6 +528,7 @@ onMounted(async () => {
   border-radius: 50%;
   align-self: center;
   flex: none;
+  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
 }
 
 .item-name {
@@ -587,6 +576,12 @@ onMounted(async () => {
   display: flex;
   justify-content: center;
   margin-top: 1.4rem;
+  padding: 0.5rem 0;
+}
+
+.talk-end {
+  margin: 1.6rem 0 0;
+  text-align: center;
 }
 
 @media (max-width: 520px) {

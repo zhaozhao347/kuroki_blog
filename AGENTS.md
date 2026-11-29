@@ -1695,7 +1695,8 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
 | `workers/api/src/http.js` | 路由表 auth / talk；CORS 放行 `DELETE` 与 `Authorization`（Bearer 无 cookie ⇒ `*` 仍安全） |
 | `workers/api/src/index.js` | `case 'auth'` / `case 'talk'` —— **不进** edgeCached |
 | `src/composables/talk.ts` | 前端契约层：token 读写、`#token=` 回跳收口、401 自动登出、评论 CRUD、`TalkError` |
-| `src/views/TalkView.vue` | 「用 GitHub 登录」卡 + 身份条（头像 / 登录名）+ 评论框 + 列表（正文交给 `MarkdownRenderer`） |
+| `src/views/TalkView.vue` | 「用 GitHub 登录」卡 + 身份条（头像 / 登录名）+ 输入框 + 列表（正文交给 `MarkdownRenderer`） |
+| `src/components/CommentComposer.vue` | 可复用输入框：自动增高、字数、表情面板、提交；**不碰 HTML**（渲染才消毒） |
 | `plugins/vite-plugin-api-proxy.ts` | dev 把 `/api/*` **直接喂给同一个 Worker**（`worker.fetch`）；`TALK_MOCK=1` + `mockTalkStore('.dev-data/talk-mock.json')` 假登录 |
 | `src/router/index.ts` + `DefaultLayout.vue` | `/talk` 路由 + NAV_ITEMS 第 6 项 `Talk`（≤380px 隐藏 Home，logo 即首页入口） |
 | `vite-plugin-seo.ts` + `src/seo.ts` | `/talk/` 的预渲染与运行时 head（§5.19 的同口径规则同样适用） |
@@ -1714,12 +1715,20 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
 ★ 列表 20 秒内存缓存 `listCache`；GitHub 列表最多取 3 页 × 100 条，游标是 offset。
   可选 `GITHUB_READ_TOKEN` 把只读限额从 60/时 提到 5000/时。
 
-★★ **上线前必须补三件，缺一不可**（现在都还没做，因为本机没有 CF / GitHub 凭据）：
-  1. 在仓库里建一个标题为「评论」的 Issue（全站只用一个），把编号填进 `GITHUB_ISSUE`；
-  2. 建 GitHub OAuth App：callback 必须是 `https://api.kuroki.top/auth/callback`，
-     `GITHUB_CLIENT_ID` 放 vars、`GITHUB_CLIENT_SECRET` 用 `wrangler secret put`；
-  3. `SESSION_SECRET` 用 `wrangler secret put`（随机 32 字节 hex），再 `wrangler deploy`。
-  另外：**先 deploy Worker，再推前端**。反了的话 `/talk` 会回 503，页面显示「评论服务还没就绪」。
+★★ **已经上线了（2026-11-29）**，别再照「三件没做」的旧说法去配：
+  1. Issue：`zhaozhao347/kuroki_blog` 的 **#1**（标题 `talk`）→ `GITHUB_ISSUE = "1"`；
+  2. 用的是 **GitHub App `kurokiblog`**（不是 OAuth App，App ID `5976913`，Client ID
+     `Iv23liLs7LjP1bzWArVs`），callback `https://api.kuroki.top/auth/callback`，
+     Issues 权限 **Read and write**，已 Install 到 `kuroki_blog`；
+  3. Cloudflare 侧（worker `kuroki-blog`，account `e37bf7c3c8bd86dbacc085d339c39403`）：
+     vars `GITHUB_CLIENT_ID / GITHUB_REPO / GITHUB_ISSUE / SITE_URL`，
+     **密钥** `GITHUB_CLIENT_SECRET / SESSION_SECRET / GITHUB_READ_TOKEN`（2026-11-29 已在
+     dashboard 里逐个加过，本机 `wrangler` 至今未登录）。
+  ★★ **`GITHUB_READ_TOKEN` 不是可选项**：没有它，未认证请求从 CF 出口 IP 打 GitHub 会被
+     限流，`/talk/comments` 直接 503 `{"error":"github-error","details":{"upstream":403,
+     "body":"API rate limit exceeded for 104.23.251.205…"}}`（2026-11-29 实测踩到）。
+  ★ 部署顺序仍然是 **先 Worker 再前端**；但 Workers Builds 会跟着 main 自动部署，
+     只是比 Pages 晚一两分钟，所以推完先等一会儿再验。
 
 ★ 本地验收（2026-11-29，dev 5173 + 无头 Edge，`TALK_MOCK=1`）：点「用 GitHub 登录」→
   302 回 `#token=` → 身份条 `本地测试 @dev-human`；发评论 → 列表出现、Markdown 生效；
@@ -1727,6 +1736,18 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
   退出 → token 清空、登录卡回来；控制台 0 错误；390px 无横向溢出。
   ⚠️ 整页 reload 会重播 `AppLoader`，自动化点击要等遮罩消失（遮罩 `position: fixed` 且 z-index 很高，
   点早了什么按钮都点不动 —— 这不是按钮的 bug）。
+
+★ **列表性能的三件事**（2026-11-29 用户点名要的，别改回去）：
+  1. **头像要缩**：`talk.js` 的 `sizedAvatar(url, AVATAR_SIZE=96)` 给 GitHub 头像 URL 追加
+     `&s=96` —— 页面显示 40px，原图动辄几百 KB，一页 30 条就是几十 MB；`/auth/me` 的
+     会话头像同样过一遍。
+  2. **滚动懒加载**：`TalkView.vue` 用 `IntersectionObserver` 盯列表底部 `.talk-more`
+     （`rootMargin: '600px 0px'`），进入视野就 `loadMore()`；没有下一页时它换成「到底了。」。
+     ⚠️ 别再改回「加载更多」按钮 —— 用户明确说一次拉完会卡死。
+  3. **输入框抽成了 `CommentComposer.vue`**：自动增高（上限 12rem）、字数、48 个内置表情
+     （点了插到光标处）、提交。它**不做任何 HTML 处理** —— 防 XSS 靠渲染端
+     `MarkdownRenderer`（`html: false` + DOMPurify），输入端只做长度与纯文本。
+
 
 
 
