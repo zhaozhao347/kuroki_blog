@@ -1,5 +1,5 @@
 /**
- * 「总评论」的前端契约层 —— 账号状态 + 评论读写。
+ * 「评论」的前端契约层 —— GitHub 登录态 + 评论读写。
  *
  * ── 为什么单独一层 ──
  *   页面（`views/TalkView.vue`）只该管「画什么」，不该知道 token 放哪、401 怎么清、
@@ -7,14 +7,23 @@
  *
  * ── 登录态放哪 ──
  *   `localStorage['talk.token']` + `Authorization: Bearer`。
+ *   ★ token 是服务端签名的会话（里面装着 GitHub access token），服务端不存会话表。
  *   ★ 不用 Cookie：cookie 会自动随请求发出去，得再配 SameSite / CSRF token；
  *     Bearer 只在本站 JS 主动加，天然没有 CSRF 面。
  *   ★ 代价是 XSS 能偷 token —— 所以站内所有 markdown 都过 DOMPurify（见
  *     MarkdownRenderer），评论正文也按同一套渲染。
  *
+ * ── 登录流程（2026-11-29 起换成 GitHub OAuth）──
+ *   1. `loginWithGitHub()` 整页跳到 `<BASE>/auth/login`
+ *   2. Worker 302 到 github.com，回调后再 302 回 `<站点>/talk/#token=<session>`
+ *   3. `completeLogin()` 从 location.hash 取 token、立刻用 `replaceState` 抹掉，
+ *      再拿它换 `/auth/me`
+ *   ★ token 放 fragment 而不是 query：fragment 不会进 Referer、也不会上报给服务端日志。
+ *
  * ── 端点 ──
- *   同源 `/api/*`：dev 由 `plugins/vite-plugin-api-proxy.ts` 转发，线上由
- *   `kuroki.top/api/*` 那条 Worker route 接管。**前端不需要任何 VITE_ 变量。**
+ *   dev 走同源 `/api`（`plugins/vite-plugin-api-proxy.ts` 转发，TALK_MOCK=1 假登录）；
+ *   线上走 `api.kuroki.top`（GitHub Pages 上的 `/api/*` 不会到 Worker）。
+ *   **前端不需要任何 VITE_ 变量。**
  */
 import { computed, ref } from 'vue'
 
@@ -29,25 +38,38 @@ const TOKEN_KEY = 'talk.token'
 const PAGE_SIZE = 30
 
 export interface TalkUser {
-  id: string
-  email: string
+  login: string
   name: string
-  createdAt: string
+  avatar: string
+  id: number
   admin: boolean
 }
 
 export interface TalkComment {
-  id: string
-  uid: string
+  id: number
   body: string
+  login: string
   name: string
+  avatar: string
   createdAt: string
+  url: string
+  admin: boolean
+  /** 服务端按当前会话算好的「这条是不是我发的」 */
+  mine: boolean
 }
 
 export interface TalkPage {
   items: TalkComment[]
   total: number
   nextCursor: string | null
+  capped?: boolean
+}
+
+export interface AuthStatus {
+  configured: boolean
+  mock: boolean
+  repo: string
+  issue: string
 }
 
 /** 带 status / code 的错误：页面据此决定「提示一行字」还是「清掉登录态」 */
@@ -77,6 +99,7 @@ const user = ref<TalkUser | null>(null)
 /** 首次挂载时「有没有 token / token 还有没有效」只判一次，避免每个组件都打一次 /me */
 const checked = ref(false)
 const busy = ref(false)
+const status = ref<AuthStatus | null>(null)
 
 function setSession(nextToken: string, nextUser: TalkUser | null) {
   token.value = nextToken
@@ -128,6 +151,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T
 }
 
+/** 用当前 token 换一次用户信息（会更新 `user`） */
+async function loadMe(): Promise<TalkUser> {
+  const data = await request<{ user: TalkUser }>('/auth/me')
+  user.value = data.user
+  return data.user
+}
+
 /**
  * 首次调用时用 localStorage 里的 token 换一次用户信息。
  * 失败（过期 / 被删）就当未登录，不弹错 —— 进页面时不该先给人一个红字。
@@ -139,52 +169,55 @@ async function ensureChecked(): Promise<void> {
   if (!saved) return
   token.value = saved
   try {
-    const data = await request<{ user: TalkUser }>('/auth/me')
-    user.value = data.user
+    await loadMe()
   } catch {
     if (token.value === saved) clearSession()
   }
 }
 
-async function requestCode(
-  email: string,
-  purpose: 'register' | 'reset',
-): Promise<{ devCode?: string; message?: string }> {
-  const data = await request<{ devCode?: string; message?: string }>('/auth/code', {
-    method: 'POST',
-    body: JSON.stringify({ email, purpose }),
-  })
+/** 登录服务是否配置好（没配的站点不该给一个点了就 503 的按钮） */
+async function fetchStatus(): Promise<AuthStatus> {
+  const data = await request<AuthStatus>('/auth/status')
+  status.value = data
   return data
 }
 
-async function login(email: string, password: string): Promise<void> {
-  busy.value = true
-  try {
-    const data = await request<{ token: string; user: TalkUser }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    })
-    setSession(data.token, data.user)
-  } finally {
-    busy.value = false
-  }
+/**
+ * 整页跳去 Worker 的登录入口 —— 后面是 GitHub 的授权页，
+ * 所以不能 fetch，只能让浏览器自己走过去。
+ */
+function loginWithGitHub() {
+  window.location.assign(`${BASE}/auth/login`)
 }
 
-async function register(payload: {
-  email: string
-  password: string
-  code: string
-  name?: string
-}): Promise<void> {
-  busy.value = true
+/**
+ * 从 `#token=…` 收下回调会话。
+ * ★ 收到就立刻 `replaceState` 抹掉 hash：留在地址栏会被截图 / 复制分享带出去。
+ * @returns 是否真的收到并设了会话
+ */
+function captureSessionFromHash(): boolean {
+  const hash = window.location.hash
+  if (!hash.startsWith('#token=')) return false
+  const value = decodeURIComponent(hash.slice('#token='.length))
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+  if (!value) return false
+  setSession(value, null)
+  checked.value = true
+  return true
+}
+
+/**
+ * 页面挂载时调一次：有回跳 token 就收下并换用户信息。
+ * @returns 是否完成了一次「刚登录」
+ */
+async function completeLogin(): Promise<boolean> {
+  if (!captureSessionFromHash()) return false
   try {
-    const data = await request<{ token: string; user: TalkUser }>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    })
-    setSession(data.token, data.user)
-  } finally {
-    busy.value = false
+    await loadMe()
+    return true
+  } catch {
+    clearSession()
+    return false
   }
 }
 
@@ -196,20 +229,6 @@ async function logout(): Promise<void> {
   } finally {
     clearSession()
   }
-}
-
-async function changePassword(current: string, next: string): Promise<void> {
-  await request<{ ok: boolean }>('/auth/password', {
-    method: 'POST',
-    body: JSON.stringify({ current, next }),
-  })
-}
-
-async function resetPassword(email: string, code: string, password: string): Promise<void> {
-  await request<{ ok: boolean; message?: string }>('/auth/reset', {
-    method: 'POST',
-    body: JSON.stringify({ email, code, password }),
-  })
 }
 
 /* ─────────────────────────── 评论 ─────────────────────────── */
@@ -228,8 +247,10 @@ async function createComment(body: string): Promise<TalkComment> {
   return data.comment
 }
 
-async function deleteComment(id: string): Promise<void> {
-  await request<{ ok: boolean }>(`/talk/comments/${encodeURIComponent(id)}`, { method: 'DELETE' })
+async function deleteComment(id: number): Promise<void> {
+  await request<{ ok: boolean }>(`/talk/comments/${encodeURIComponent(String(id))}`, {
+    method: 'DELETE',
+  })
 }
 
 const isLoggedIn = computed(() => Boolean(user.value))
@@ -243,14 +264,13 @@ export function useTalk() {
     user,
     busy,
     checked,
+    status,
     isLoggedIn,
     ensureChecked,
-    requestCode,
-    login,
-    register,
+    completeLogin,
+    fetchStatus,
+    loginWithGitHub,
     logout,
-    changePassword,
-    resetPassword,
     fetchComments,
     createComment,
     deleteComment,

@@ -230,7 +230,7 @@ export function applyRouteSeo(to: RouteLocationNormalized): void {
     case 'talk': {
       applySeo({
         title: `评论 · ${SITE_NAME}`,
-        description: '在「火兰小站」留言：注册一个账号，说说你对文章、项目或这站本身的看法。',
+        description: '在「火兰小站」留言：用 GitHub 登录后说说你对文章、项目或这站本身的看法。',
         route: '/talk/',
         jsonLd: [
           { '@type': 'CollectionPage', name: '评论', url: siteUrl('/talk/'), inLanguage: 'zh-CN' },

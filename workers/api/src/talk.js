@@ -1,71 +1,67 @@
 /**
- * 「总评论」+ 账号体系（`/api/talk/*` 与 `/api/auth/*`）—— 第四个挂在同一个 Worker 上的能力。
+ * 「评论」—— 用 **GitHub Issues** 当评论区（`/auth/*` 与 `/talk/*`）。
  *
- * ── 为什么是「同一个 Worker」──
- *   §5.16 的老规矩：本站的小后端都合并进 `workers/api/`，一个域名、一份 CORS、一次 deploy。
- *   这次新增两段路由，`src/index.js` 只加两个 case，别的不动。
+ * ══ 为什么从 KV 换成 Issues（2026-11-29 第二次改方向）══════════════════════════
+ *   第一版是「邮箱 + 密码 + 验证码 + KV」，本地跑通了，但上线卡在两件本机做不到的事：
+ *   建 KV 命名空间（要 Cloudflare 凭据）和真实发信（要邮件服务商）。用户拍板换思路：
+ *   **不自己存数据、不自己养账号**，直接拿 GitHub Issues 当评论区。
+ *   好处是：账号就是 GitHub 账号（不用发信、不用存密码）、数据有完整审计与备份、
+ *   审核可以直接在 GitHub 网页上做、零数据库成本。
+ *   代价：访客必须有 GitHub 账号（这是这个方案的固有门槛，不是 bug）。
  *
- * ── 账号（邮箱 + 密码，注册要邮箱验证码）──
- *   POST /api/auth/code      { email, purpose }        发验证码（register / reset）
- *   POST /api/auth/register  { email, password, code, name? }
- *   POST /api/auth/login     { email, password }       → { token, user }
- *   POST /api/auth/logout    (Bearer)                  删掉这个会话
- *   GET  /api/auth/me        (Bearer)                  → { user }
- *   POST /api/auth/password  (Bearer) { current, next } 改密码
- *   POST /api/auth/reset     { email, code, password } 忘记密码（验证码重置）
+ * ══ 数据形态 ════════════════════════════════════════════════════════════════════
+ *   仓库里**一个**标题为「评论」的 Issue，所有评论 = 这个 Issue 的 comments。
+ *   评论的作者就是**访客本人**（OAuth 拿到的 token 直接写 GitHub），
+ *   不是 bot 代发 —— 所以删除权限也天然由 GitHub 判定（作者本人 / 仓库管理员）。
  *
- *   ★ 密码用 **PBKDF2-SHA256 / 12 万次 / 16 字节随机盐**（Workers 里没有 scrypt/argon2，
- *     PBKDF2 是 WebCrypto 能给的唯一像样选择）。存储格式 `pbkdf2$iter$salt$hash`，
- *     校验用逐字节异或比较（`timingSafeEqual`），不用 `===`。
- *   ★ 会话是**随机 32 字节 token**，KV 里 `sess:<token>` 带 30 天 TTL；
- *     前端放 localStorage、走 `Authorization: Bearer`，**不用 Cookie ⇒ 没有 CSRF 面**。
- *   ★ 邮箱验证码 6 位、10 分钟有效、最多错 5 次、60 秒内不能重发。
- *   ★ 密码策略：8–128 字符。不做「必须含大小写数字」那种规则 —— 对个人站来说
- *     长度比字符集更有效，而且强制规则会把用户推向 `Password1!`。
+ * ══ 鉴权（无状态，不落任何存储）════════════════════════════════════════════════
+ *   GET  /auth/login              302 → github.com/login/oauth/authorize（带签名 state）
+ *   GET  /auth/callback?code&state 302 → <SITE_URL>/talk/#token=<session>
+ *   GET  /auth/me   (Bearer)      → { user }
+ *   GET  /auth/status             → { configured, mock }（前端据此决定显示登录还是提示）
+ *   POST /auth/logout             → { ok: true }（token 无状态，删本地即可）
  *
- * ── 评论 ──
- *   GET    /api/talk/comments?limit=30&cursor=0   → { items, total, nextCursor }
- *   POST   /api/talk/comments  (Bearer) { body }  → { comment }
- *   DELETE /api/talk/comments/<id> (Bearer)       本人或 ADMIN_EMAILS 里的账号
+ *   ★★ session = `base64url(payload).base64url(HMAC-SHA256(payload))`，payload 里带
+ *      `g`（GitHub access token）与过期时间。**没有服务端会话表**：换 KV 方案后
+ *      我们不再有存储，签名 token 是唯一不依赖存储的会话形态。
+ *      代价：token 泄露 = GitHub 权限泄露，所以前端只把它放 localStorage，
+ *      且评论正文一律经 MarkdownRenderer + DOMPurify（XSS 面收敛到这一点）。
+ *   ★ state 也是签名 token（10 分钟过期），防 OAuth CSRF，不需要存 nonce。
  *
- * ── KV 里的 key（都在 COMMENTS 这个 namespace 里）──
- *   user:<id>                 用户（含密码哈希）
- *   email:<email>             → userId（邮箱唯一索引）
- *   sess:<token>              { uid, exp }
- *   code:<purpose>:<email>    { hash, tries, exp }
- *   cd:<purpose>:<email>      发码冷却
- *   rl:<scope>:<window>       限流计数
- *   c:<14 位毫秒>:<rand>      单条评论（key 按时间字典序排列）
+ * ══ 评论接口 ═══════════════════════════════════════════════════════════════════
+ *   GET    /talk/comments?cursor=0&limit=30  → { items, total, nextCursor, capped }
+ *   POST   /talk/comments  (Bearer) { body } → { comment }
+ *   DELETE /talk/comments/<id> (Bearer)      → { ok: true }
  *
- *   ★★ 评论**不用**「一个 index 数组存所有 id」：KV 的读-改-写没有原子性，
- *     两个人同时发评论会丢一条。这里让 key 自身带时间戳前缀，列表靠 `kv.list({prefix:'c:'})`
- *     —— 只读、天然有序、并发安全。代价是最多回看最近 500 条（`LIST_CAP`），
- *     个人站的量级足够。
- *   ★ KV 是**最终一致**的：刚发的评论在别的边缘节点可能几十秒后才出现。
- *     这是取舍（§5.16 里浏览量那条同样如此），不是 bug。
+ *   ★ 列表按**新→旧**返回。GitHub 的 issue comments 只按时间升序给，所以这里
+ *     先把最近 `MAX_PAGES × 100` 条取回、反转、再按 cursor 切片（个人站量级足够）。
+ *   ★ 公开仓库的读不需要 token；但未认证的 GitHub API 每小时只有 60 次/IP，
+ *     所以支持可选的 `GITHUB_READ_TOKEN`（只读 token 即可），并做 20 秒内存缓存。
  *
- * ── 发信 ──
- *   目前**没有**接真实邮件服务：`env.TALK_DEV_ECHO === '1'` 时把验证码放回
- *   `devCode` 字段（只在本地 dev 中间件里打开）。上线前必须接一个 HTTP 邮件 API
- *   （Resend / MailChannels 之类），把 `deliverCode()` 里那一段换掉 —— 否则
- *   生产环境的用户永远收不到验证码。
+ * ══ 环境变量（wrangler.toml / secret）═════════════════════════════════════════
+ *   GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET   OAuth App（访客授权用）
+ *   GITHUB_REPO="owner/repo"                  Issue 所在仓库
+ *   GITHUB_ISSUE="1"                          那个 Issue 的编号
+ *   SESSION_SECRET                            签 session / state 的密钥（≥32 字节随机）
+ *   SITE_URL="https://kuroki.top"             登录后回跳的站点
+ *   GITHUB_READ_TOKEN（可选）                  提高读限额
+ *   TALK_MOCK="1" + MOCK_STORE                 **仅本地 dev**：假登录 + 文件存储
  */
-import { json, preflight } from './http.js'
+import { json } from './http.js'
 
-const CODE_TTL_SECONDS = 600
-const CODE_COOLDOWN_SECONDS = 60
-const CODE_MAX_TRIES = 5
+const GITHUB_API = 'https://api.github.com'
+const OAUTH_AUTHORIZE = 'https://github.com/login/oauth/authorize'
+const OAUTH_TOKEN = 'https://github.com/login/oauth/access_token'
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30
-const PBKDF2_ITERATIONS = 120_000
+const STATE_TTL_SECONDS = 600
 const MAX_COMMENT_LENGTH = 2000
-const MAX_NAME_LENGTH = 24
-const MAX_PASSWORD_LENGTH = 128
-const MIN_PASSWORD_LENGTH = 8
-const LIST_CAP = 500
 const DEFAULT_PAGE_SIZE = 30
 const MAX_PAGE_SIZE = 100
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const MAX_PAGES = 3
+const MAX_COMMENTS = MAX_PAGES * 100
+const CACHE_TTL_MS = 20_000
 const NO_STORE = { 'cache-control': 'no-store' }
+const USER_AGENT = 'kuroki-blog-talk'
 
 /** 业务异常：带一个已经构造好的 Response，最外层统一 catch 成响应 */
 class Fail extends Error {
@@ -79,661 +75,512 @@ class Fail extends Error {
 /**
  * @param {number} status
  * @param {string} code
- * @param {string} message 给用户看的中文提示
+ * @param {string} message
  */
 function fail(status, code, message) {
-  throw new Fail(json({ error: code, message }, { status, headers: NO_STORE }))
+  return new Fail(json({ error: code, message }, { status, headers: NO_STORE }))
 }
 
-/** 成功响应一律 no-store：账号信息与评论都不该被任何中间层缓存 */
-function ok(data, status = 200) {
-  return json(data, { status, headers: NO_STORE })
-}
+/* ══════════════════════════════════════════════════════════════════════════════
+ * base64url / HMAC / 签名 token
+ * ══════════════════════════════════════════════════════════════════════════════ */
 
-/* ─────────────────────────── 小工具 ─────────────────────────── */
-
-const encoder = new TextEncoder()
-
-/** @param {string} text */
-async function sha256(text) {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)))
-}
-
-/** @param {string} text */
-async function sha256Hex(text) {
-  return toHex(await sha256(text))
-}
-
-/** @param {Uint8Array} bytes */
-function toHex(bytes) {
-  let out = ''
-  for (const byte of bytes) out += byte.toString(16).padStart(2, '0')
-  return out
-}
-
-/** @param {Uint8Array} bytes */
-function toBase64Url(bytes) {
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+/** @param {Uint8Array | ArrayBuffer} bytes */
+function b64url(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  let raw = ''
+  for (const byte of view) raw += String.fromCharCode(byte)
+  return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 /** @param {string} text */
-function fromBase64(text) {
-  const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'))
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+function b64urlText(text) {
+  return b64url(new TextEncoder().encode(text))
+}
+
+/** @param {string} text */
+function unB64url(text) {
+  const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4)
+  const raw = atob(padded)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
   return bytes
 }
 
-/** 定长比较（长度不同直接 false；长度相同逐字节异或，不提前 return） */
-function timingSafeEqual(a, b) {
+/**
+ * @param {string} secret
+ * @param {string} data
+ * @returns {Promise<Uint8Array>}
+ */
+async function hmac(secret, data) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data)))
+}
+
+/** 定长字符串比较（签名校验用，不泄露前缀匹配长度） */
+function sameString(a, b) {
   if (a.length !== b.length) return false
   let diff = 0
   for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
   return diff === 0
 }
 
-function randomToken(bytes = 32) {
-  return toBase64Url(crypto.getRandomValues(new Uint8Array(bytes)))
-}
-
-/** 6 位数字，用 getRandomValues 取，避免 Math.random 的偏差 */
-function randomCode() {
-  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000
-  return String(n).padStart(6, '0')
-}
-
-/** @param {string} value */
-function normalizeEmail(value) {
-  return String(value ?? '').trim().toLowerCase()
-}
-
-/** @param {string} value */
-function cleanText(value) {
-  return String(value ?? '')
-    .replace(/\r\n?/g, '\n')
-    // 去掉控制字符，只留换行与制表符
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
-    .trim()
+/**
+ * 签发一个签名 token（session 与 OAuth state 共用）。
+ * @param {Record<string, unknown>} payload
+ * @param {string} secret
+ */
+async function signed(payload, secret) {
+  const body = b64urlText(JSON.stringify(payload))
+  const sig = b64url(await hmac(secret, body))
+  return `${body}.${sig}`
 }
 
 /**
- * 取 path 里 `head` 之后的那一段（兼容 `/api/auth/login` 与 `/auth/login`）。
- * @param {Request} request
- * @param {string} head
+ * 校验签名 token，失败返回 null。
+ * @param {string | null | undefined} token
+ * @param {string} secret
+ * @returns {Promise<Record<string, any> | null>}
  */
-function tailSegments(request, head) {
-  const parts = new URL(request.url).pathname.split('/').filter(Boolean)
-  const index = parts.findIndex((part) => part.toLowerCase() === head)
-  return index >= 0 ? parts.slice(index + 1) : []
-}
-
-/** @param {Request} request */
-function bearerToken(request) {
-  const header = request.headers.get('authorization') ?? ''
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim())
-  return match ? match[1].trim() : ''
-}
-
-/** @param {Request} request */
-function clientIp(request) {
-  return (
-    request.headers.get('cf-connecting-ip') ||
-    (request.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() ||
-    'local'
-  )
-}
-
-/**
- * 读 JSON 请求体：限类型、限大小，坏 JSON 给明确的错。
- * @param {Request} request
- * @returns {Promise<Record<string, unknown>>}
- */
-async function readJson(request) {
-  const contentType = (request.headers.get('content-type') ?? '').toLowerCase()
-  if (!contentType.includes('application/json')) {
-    fail(415, 'unsupported-media-type', '请求体必须是 application/json')
-  }
-  const text = await request.text()
-  if (text.length > 16_384) fail(413, 'body-too-large', '请求体太大了')
+async function unsign(token, secret) {
+  if (!token || !secret) return null
+  const [body, sig] = token.split('.')
+  if (!body || !sig) return null
+  const expect = b64url(await hmac(secret, body))
+  if (!sameString(sig, expect)) return null
   try {
-    const parsed = JSON.parse(text)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      fail(400, 'bad-json', '请求体必须是一个 JSON 对象')
-    }
-    return /** @type {Record<string, unknown>} */ (parsed)
-  } catch (error) {
-    if (error instanceof Fail) throw error
-    fail(400, 'bad-json', 'JSON 解析失败')
-  }
-}
-
-/**
- * 固定窗口限流。KV 不适合精确限流，这里只求「刷不死」。
- * @param {{ get: Function, put: Function }} kv
- */
-async function rateLimit(kv, scope, limit, windowSeconds) {
-  const bucket = `rl:${scope}:${Math.floor(Date.now() / 1000 / windowSeconds)}`
-  const current = Number.parseInt((await kv.get(bucket)) ?? '0', 10) || 0
-  const next = current + 1
-  await kv.put(bucket, String(next), { expirationTtl: Math.max(60, windowSeconds * 2) })
-  if (next > limit) fail(429, 'rate-limited', '操作太频繁了，歇一会儿再试')
-}
-
-/** @param {Record<string, unknown>} env */
-function requireKv(env) {
-  const kv = env.COMMENTS
-  if (!kv || typeof kv.get !== 'function') {
-    fail(
-      503,
-      'kv-missing',
-      '评论存储未配置：wrangler.toml 需要绑定名为 COMMENTS 的 KV namespace',
-    )
-  }
-  return kv
-}
-
-/* ─────────────────────────── 密码 / 会话 ─────────────────────────── */
-
-/**
- * @param {string} password
- * @param {Uint8Array} salt
- * @param {number} iterations
- */
-async function derivePassword(password, salt, iterations) {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  )
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
-    key,
-    256,
-  )
-  return new Uint8Array(bits)
-}
-
-/** @param {string} password */
-async function hashPassword(password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const hash = await derivePassword(password, salt, PBKDF2_ITERATIONS)
-  return `pbkdf2$${PBKDF2_ITERATIONS}$${toBase64Url(salt)}$${toBase64Url(hash)}`
-}
-
-/**
- * @param {string} stored
- * @param {string} password
- */
-async function verifyPassword(stored, password) {
-  const parts = String(stored ?? '').split('$')
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false
-  const iterations = Number.parseInt(parts[1], 10)
-  if (!Number.isFinite(iterations) || iterations <= 0) return false
-  try {
-    const salt = fromBase64(parts[2])
-    const expected = toBase64Url(await derivePassword(password, salt, iterations))
-    return timingSafeEqual(expected, parts[3])
-  } catch {
-    return false
-  }
-}
-
-/**
- * @param {Record<string, unknown>} kv
- * @param {string} userId
- */
-async function createSession(kv, userId) {
-  const token = randomToken(32)
-  const exp = Date.now() + SESSION_TTL_SECONDS * 1000
-  await kv.put(`sess:${token}`, JSON.stringify({ uid: userId, exp }), {
-    expirationTtl: SESSION_TTL_SECONDS,
-  })
-  return token
-}
-
-/**
- * 从 Bearer token 解出用户（过期/删号都当未登录，顺手清掉死会话）。
- * @param {Request} request
- * @param {Record<string, unknown>} kv
- */
-async function requireUser(request, kv) {
-  const token = bearerToken(request)
-  if (!token) fail(401, 'unauthorized', '请先登录')
-  const raw = await kv.get(`sess:${token}`)
-  if (!raw) fail(401, 'unauthorized', '登录已失效，请重新登录')
-  /** @type {{ uid?: string, exp?: number }} */
-  let session
-  try {
-    session = JSON.parse(raw)
-  } catch {
-    await kv.delete(`sess:${token}`)
-    fail(401, 'unauthorized', '登录已失效，请重新登录')
-  }
-  if (!session.uid || (session.exp ?? 0) < Date.now()) {
-    await kv.delete(`sess:${token}`)
-    fail(401, 'session-expired', '登录已过期，请重新登录')
-  }
-  const user = await readUser(kv, session.uid)
-  if (!user) fail(401, 'unauthorized', '账号不存在')
-  return { user, token }
-}
-
-/**
- * @param {Record<string, unknown>} kv
- * @param {string} userId
- */
-async function readUser(kv, userId) {
-  const raw = await kv.get(`user:${userId}`)
-  if (!raw) return null
-  try {
-    return JSON.parse(raw)
+    return JSON.parse(new TextDecoder().decode(unB64url(body)))
   } catch {
     return null
   }
 }
 
-/**
- * @param {Record<string, unknown>} env
- * @param {Record<string, unknown>} user
- */
-function publicUser(env, user) {
-  const admins = String(env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean)
-  return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    createdAt: user.createdAt,
-    admin: admins.includes(user.email),
-  }
+/** @param {string} secret @param {Record<string, any>} me */
+async function issueSession(secret, me) {
+  const now = Math.floor(Date.now() / 1000)
+  return signed(
+    {
+      l: me.login,
+      n: me.name || '',
+      a: me.avatar || '',
+      id: me.id,
+      g: me.gh || '',
+      e: now + SESSION_TTL_SECONDS,
+    },
+    secret,
+  )
 }
 
-/** @param {Record<string, unknown>} env @param {Record<string, unknown>} user */
-function isAdmin(env, user) {
-  return publicUser(env, user).admin
-}
-
-/* ─────────────────────────── 验证码 ─────────────────────────── */
-
 /**
- * 发码：60 秒冷却、10 分钟有效、只在 dev 回显。
- * @param {Record<string, unknown>} kv
- * @param {Record<string, unknown>} env
+ * 从 `Authorization: Bearer` 取会话；过期或签名不对一律 null。
+ * @param {Request} request
+ * @param {Record<string, any>} env
  */
-async function issueCode(kv, env, email, purpose) {
-  const cooldownKey = `cd:${purpose}:${email}`
-  if (await kv.get(cooldownKey)) {
-    fail(429, 'code-too-soon', '验证码刚发过，60 秒后再试')
-  }
-
-  const code = randomCode()
-  const record = {
-    hash: await sha256Hex(code),
-    tries: 0,
-    exp: Date.now() + CODE_TTL_SECONDS * 1000,
-  }
-  await kv.put(`code:${purpose}:${email}`, JSON.stringify(record), {
-    expirationTtl: CODE_TTL_SECONDS,
-  })
-  await kv.put(cooldownKey, '1', { expirationTtl: CODE_COOLDOWN_SECONDS })
-
-  /** @type {Record<string, unknown>} */
-  const payload = { ok: true, message: '验证码已生成，10 分钟内有效' }
-  if (String(env.TALK_DEV_ECHO ?? '') === '1') {
-    payload.devCode = code
-    payload.hint = 'dev 模式：验证码直接回显，没有发邮件'
-  }
+async function readSession(request, env) {
+  const header = request.headers.get('authorization') || ''
+  const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
+  const payload = await unsign(token, env.SESSION_SECRET)
+  if (!payload) return null
+  if (typeof payload.e !== 'number' || payload.e < Math.floor(Date.now() / 1000)) return null
   return payload
 }
 
+/* ══════════════════════════════════════════════════════════════════════════════
+ * GitHub API
+ * ══════════════════════════════════════════════════════════════════════════════ */
+
 /**
- * 校验并作废验证码。错误次数超限会直接删掉，逼用户重新获取。
- * @param {Record<string, unknown>} kv
+ * @param {string} path 以 / 开头
+ * @param {{ token?: string, method?: string, body?: unknown }} [init]
  */
-async function consumeCode(kv, email, purpose, code) {
-  const key = `code:${purpose}:${email}`
-  const raw = await kv.get(key)
-  if (!raw) fail(400, 'code-expired', '验证码已过期，请重新获取')
-  /** @type {{ hash?: string, tries?: number, exp?: number }} */
-  let record
-  try {
-    record = JSON.parse(raw)
-  } catch {
-    await kv.delete(key)
-    fail(400, 'code-expired', '验证码已过期，请重新获取')
+function github(path, init = {}) {
+  const headers = {
+    accept: 'application/vnd.github+json',
+    'user-agent': USER_AGENT,
+    'x-github-api-version': '2022-11-28',
   }
-  if ((record.exp ?? 0) < Date.now()) {
-    await kv.delete(key)
-    fail(400, 'code-expired', '验证码已过期，请重新获取')
-  }
-  if ((record.tries ?? 0) >= CODE_MAX_TRIES) {
-    await kv.delete(key)
-    fail(400, 'code-locked', '验证码错误次数过多，请重新获取')
-  }
-  const hash = await sha256Hex(String(code ?? ''))
-  if (!timingSafeEqual(hash, String(record.hash ?? ''))) {
-    record.tries = (record.tries ?? 0) + 1
-    await kv.put(key, JSON.stringify(record), { expirationTtl: CODE_TTL_SECONDS })
-    fail(400, 'code-invalid', '验证码不对')
-  }
-  await kv.delete(key)
+  if (init.token) headers.authorization = `Bearer ${init.token}`
+  if (init.body !== undefined) headers['content-type'] = 'application/json'
+  return fetch(GITHUB_API + path, {
+    method: init.method || 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  })
 }
 
-/* ─────────────────────────── 参数校验 ─────────────────────────── */
+/** @param {Record<string, any>} env */
+function issuePath(env) {
+  const repo = String(env.GITHUB_REPO || '').trim()
+  const issue = String(env.GITHUB_ISSUE || '').trim()
+  if (!repo || !issue) throw fail(503, 'not-configured', '评论服务还没配置好。')
+  return `/repos/${repo}/issues/${issue}/comments`
+}
 
-function requireEmail(value) {
-  const email = normalizeEmail(value)
-  if (!EMAIL_RE.test(email) || email.length > 254) {
-    fail(400, 'invalid-email', '邮箱格式不对')
+/** @param {Record<string, any>} env */
+function ownerLogin(env) {
+  return String(env.GITHUB_REPO || '').split('/')[0]?.toLowerCase() || ''
+}
+
+/** @param {Record<string, any>} env */
+function isAdmin(env, login) {
+  const list = String(env.ADMIN_LOGINS || '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+  const target = String(login || '').toLowerCase()
+  return Boolean(target) && (target === ownerLogin(env) || list.includes(target))
+}
+
+/**
+ * GitHub 的 comment → 本站的公开形态。
+ * 只暴露渲染需要的字段；`email` 之类就算有也绝不带出去。
+ * @param {Record<string, any>} comment
+ * @param {Record<string, any>} env
+ */
+function publicComment(comment, env) {
+  const login = comment.user?.login || 'ghost'
+  return {
+    id: String(comment.id),
+    body: String(comment.body || ''),
+    login,
+    name: comment.user?.name || '',
+    avatar: comment.user?.avatar_url || '',
+    createdAt: comment.created_at || '',
+    url: comment.html_url || '',
+    admin: isAdmin(env, login),
   }
-  return email
 }
 
-function requirePassword(value) {
-  const password = String(value ?? '')
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    fail(400, 'weak-password', `密码至少 ${MIN_PASSWORD_LENGTH} 位`)
+/* ── 列表缓存：GitHub 一次最多 100 条，翻几页很贵；20 秒内复用 ───────────────── */
+
+/** @type {Map<string, { at: number, items: Array<Record<string, any>> }>} */
+const listCache = new Map()
+
+function cacheKey(env) {
+  return `${env.GITHUB_REPO || ''}#${env.GITHUB_ISSUE || ''}`
+}
+
+/**
+ * 取全部（最多 MAX_COMMENTS 条）评论，按新→旧。
+ * @param {Record<string, any>} env
+ */
+async function loadComments(env) {
+  if (env.TALK_MOCK === '1' && env.MOCK_STORE) {
+    const items = await env.MOCK_STORE.read()
+    return Array.isArray(items) ? items : []
   }
-  if (password.length > MAX_PASSWORD_LENGTH) {
-    fail(400, 'weak-password', `密码最多 ${MAX_PASSWORD_LENGTH} 位`)
+
+  const key = cacheKey(env)
+  const hit = listCache.get(key)
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.items
+
+  const path = issuePath(env)
+  const token = String(env.GITHUB_READ_TOKEN || '').trim()
+  /** @type {Array<Record<string, any>>} */
+  const items = []
+
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const res = await github(`${path}?per_page=100&page=${page}`, { token })
+    if (res.status === 404) throw fail(503, 'issue-not-found', '评论用的 Issue 还不存在。')
+    if (!res.ok) throw fail(503, 'github-error', 'GitHub 暂时没有响应，稍后再试。')
+    const batch = await res.json()
+    if (!Array.isArray(batch) || batch.length === 0) break
+    for (const comment of batch) items.push(publicComment(comment, env))
+    if (batch.length < 100) break
   }
-  return password
+
+  items.reverse()
+  if (items.length > MAX_COMMENTS) items.length = MAX_COMMENTS
+  listCache.set(key, { at: Date.now(), items })
+  return items
 }
 
-function requireCode(value) {
-  const code = String(value ?? '').trim()
-  if (!/^\d{6}$/.test(code)) fail(400, 'invalid-code', '验证码是 6 位数字')
-  return code
+/* ══════════════════════════════════════════════════════════════════════════════
+ * 路由：/auth/*
+ * ══════════════════════════════════════════════════════════════════════════════ */
+
+/** 统一的 404：路径没匹配上任何一段 */
+function notFound() {
+  return fail(404, 'not-found', '没有这个接口。')
 }
 
-/** 昵称：留空就用邮箱前缀；去控制字符、限长 */
-function resolveName(value, email) {
-  const fallback = email.split('@')[0].slice(0, MAX_NAME_LENGTH) || '访客'
-  const name = cleanText(value).slice(0, MAX_NAME_LENGTH)
-  return name || fallback
+/**
+ * @param {Record<string, any>} env
+ * @returns {boolean}
+ */
+function oauthConfigured(env) {
+  return Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.SESSION_SECRET && env.GITHUB_REPO && env.GITHUB_ISSUE)
 }
 
-/* ─────────────────────────── /auth/* ─────────────────────────── */
+/** @param {Request} request */
+function originOf(request) {
+  return new URL(request.url).origin
+}
+
+/** @param {Record<string, any>} env */
+function siteUrl(env) {
+  return String(env.SITE_URL || 'https://kuroki.top').replace(/\/+$/, '')
+}
+
+/** @param {string} location */
+function redirect(location) {
+  return new Response(null, { status: 302, headers: { location, 'cache-control': 'no-store' } })
+}
 
 /**
  * @param {Request} request
- * @param {Record<string, unknown>} [env]
+ * @param {Record<string, any>} env
  */
-export async function handleAuthRequest(request, env = {}) {
-  if (request.method === 'OPTIONS') return preflight()
+async function handleAuth(request, env) {
+  const url = new URL(request.url)
+  const path = url.pathname.replace(/^\/api/, '')
+  const method = (request.method || 'GET').toUpperCase()
 
-  try {
-    const kv = requireKv(env)
-    const method = (request.method ?? 'GET').toUpperCase()
-    const segments = tailSegments(request, 'auth')
-    const route = (segments[0] ?? '').toLowerCase()
+  /* ── GET /auth/status ────────────────────────────────────────────────── */
+  if (path === '/auth/status' && method === 'GET') {
+    return json(
+      {
+        configured: oauthConfigured(env),
+        mock: env.TALK_MOCK === '1',
+        repo: String(env.GITHUB_REPO || ''),
+        issue: String(env.GITHUB_ISSUE || ''),
+      },
+      { headers: NO_STORE },
+    )
+  }
 
-    if (!route) {
-      return ok({
-        ok: true,
-        routes: ['code', 'register', 'login', 'logout', 'me', 'password', 'reset'],
+  /* ── GET /auth/login ─────────────────────────────────────────────────── */
+  if (path === '/auth/login' && method === 'GET') {
+    /* 本地 dev：不跳 GitHub，直接发一个假会话，前端走和线上完全相同的回跳路径。
+       ★ 这一段必须排在 `oauthConfigured` 检查**之前** —— mock 模式本来就没有凭据。 */
+    if (env.TALK_MOCK === '1') {
+      const token = await issueSession(env.SESSION_SECRET, {
+        login: 'dev-human',
+        name: '本地测试',
+        avatar: '',
+        id: 1,
+        gh: '',
       })
+      return redirect(`${siteUrl(env)}/talk/#token=${token}`)
     }
 
-    if (route === 'code') {
-      if (method !== 'POST') fail(405, 'method-not-allowed', '只支持 POST')
-      await rateLimit(kv, `code:${clientIp(request)}`, 5, 60)
-      const body = await readJson(request)
-      const email = requireEmail(body.email)
-      const purpose = String(body.purpose ?? 'register').toLowerCase()
-      if (purpose !== 'register' && purpose !== 'reset') {
-        fail(400, 'invalid-purpose', 'purpose 只能是 register 或 reset')
-      }
-      await rateLimit(kv, `code:${purpose}:${email}`, 3, 600)
-      const existing = await kv.get(`email:${email}`)
-      if (purpose === 'register' && existing) {
-        fail(409, 'email-taken', '这个邮箱已经注册过了，直接登录吧')
-      }
-      if (purpose === 'reset' && !existing) {
-        // ★ 这里不回「邮箱不存在」：重置接口不该变成账号探测工具
-        return ok({ ok: true, message: '如果这个邮箱注册过，验证码已经生成' })
-      }
-      return ok(await issueCode(kv, env, email, purpose))
+    if (!oauthConfigured(env)) {
+      throw fail(503, 'not-configured', '评论服务还没配置好（缺 GitHub OAuth 凭据）。')
     }
 
-    if (route === 'register') {
-      if (method !== 'POST') fail(405, 'method-not-allowed', '只支持 POST')
-      await rateLimit(kv, `register:${clientIp(request)}`, 10, 3600)
-      const body = await readJson(request)
-      const email = requireEmail(body.email)
-      const password = requirePassword(body.password)
-      const code = requireCode(body.code)
-
-      if (await kv.get(`email:${email}`)) fail(409, 'email-taken', '这个邮箱已经注册过了')
-      await consumeCode(kv, email, 'register', code)
-
-      const userId = `u_${randomToken(9)}`
-      const user = {
-        id: userId,
-        email,
-        name: resolveName(body.name, email),
-        password: await hashPassword(password),
-        createdAt: new Date().toISOString(),
-      }
-      await kv.put(`user:${userId}`, JSON.stringify(user))
-      await kv.put(`email:${email}`, userId)
-      const token = await createSession(kv, userId)
-      return ok({ token, user: publicUser(env, user) }, 201)
-    }
-
-    if (route === 'login') {
-      if (method !== 'POST') fail(405, 'method-not-allowed', '只支持 POST')
-      const body = await readJson(request)
-      const email = requireEmail(body.email)
-      const password = String(body.password ?? '')
-      await rateLimit(kv, `login:${clientIp(request)}:${email}`, 10, 300)
-      const userId = await kv.get(`email:${email}`)
-      const user = userId ? await readUser(kv, userId) : null
-      // ★ 用户不存在时也跑一次哈希：让两条分支耗时接近，别用响应时间探测邮箱
-      const valid = user ? await verifyPassword(user.password, password) : false
-      if (!user || !valid) fail(401, 'invalid-credentials', '邮箱或密码不对')
-      const token = await createSession(kv, user.id)
-      return ok({ token, user: publicUser(env, user) })
-    }
-
-    if (route === 'logout') {
-      if (method !== 'POST') fail(405, 'method-not-allowed', '只支持 POST')
-      const token = bearerToken(request)
-      if (token) await kv.delete(`sess:${token}`)
-      return ok({ ok: true })
-    }
-
-    if (route === 'me') {
-      if (method !== 'GET') fail(405, 'method-not-allowed', '只支持 GET')
-      const { user } = await requireUser(request, kv)
-      return ok({ user: publicUser(env, user) })
-    }
-
-    if (route === 'password') {
-      if (method !== 'POST') fail(405, 'method-not-allowed', '只支持 POST')
-      const { user, token } = await requireUser(request, kv)
-      const body = await readJson(request)
-      await rateLimit(kv, `password:${user.id}`, 10, 3600)
-      const current = String(body.current ?? '')
-      if (!(await verifyPassword(user.password, current))) {
-        fail(403, 'wrong-password', '当前密码不对')
-      }
-      const next = requirePassword(body.next)
-      const updated = { ...user, password: await hashPassword(next) }
-      await kv.put(`user:${user.id}`, JSON.stringify(updated))
-      // 改完密码把这个会话留着，其余会话没法枚举 —— 过期自然失效
-      return ok({ ok: true, token })
-    }
-
-    if (route === 'reset') {
-      if (method !== 'POST') fail(405, 'method-not-allowed', '只支持 POST')
-      await rateLimit(kv, `reset:${clientIp(request)}`, 10, 3600)
-      const body = await readJson(request)
-      const email = requireEmail(body.email)
-      const code = requireCode(body.code)
-      const password = requirePassword(body.password)
-      const userId = await kv.get(`email:${email}`)
-      if (!userId) fail(400, 'reset-failed', '重置失败，请重新获取验证码')
-      await consumeCode(kv, email, 'reset', code)
-      const user = await readUser(kv, userId)
-      if (!user) fail(400, 'reset-failed', '重置失败，请重新获取验证码')
-      await kv.put(`user:${userId}`, JSON.stringify({ ...user, password: await hashPassword(password) }))
-      return ok({ ok: true, message: '密码已重置，用新密码登录吧' })
-    }
-
-    fail(404, 'not-found', '没有这个接口')
-  } catch (error) {
-    if (error instanceof Fail) return error.response
-    console.error('[talk] auth 处理失败：', error)
-    return json({ error: 'internal', message: '服务器开小差了，稍后再试' }, { status: 500 })
+    const state = await signed({ n: b64url(crypto.getRandomValues(new Uint8Array(16))), t: Math.floor(Date.now() / 1000) }, env.SESSION_SECRET)
+    const authorize = new URL(OAUTH_AUTHORIZE)
+    authorize.searchParams.set('client_id', String(env.GITHUB_CLIENT_ID))
+    authorize.searchParams.set('redirect_uri', `${originOf(request)}/auth/callback`)
+    /* public_repo：公开仓库里写 issue comment 需要它；不碰私有仓库 */
+    authorize.searchParams.set('scope', 'public_repo')
+    authorize.searchParams.set('state', state)
+    authorize.searchParams.set('allow_signup', 'true')
+    return redirect(authorize.toString())
   }
-}
 
-/* ─────────────────────────── /talk/* ─────────────────────────── */
+  /* ── GET /auth/callback ──────────────────────────────────────────────── */
+  if (path === '/auth/callback' && method === 'GET') {
+    const code = url.searchParams.get('code') || ''
+    const state = url.searchParams.get('state') || ''
 
-/**
- * 一条评论的公开形态。
- * ★ `uid` 是随机的内部 id（`u_` + 12 位），不是邮箱也不是序号 —— 前端靠它判断
- *   「这条是不是我发的」（要不要显示删除按钮）。把邮箱放进来才会真的泄露信息。
- */
-function publicComment(comment) {
-  return {
-    id: comment.id,
-    uid: comment.uid,
-    body: comment.body,
-    name: comment.name,
-    createdAt: comment.createdAt,
-  }
-}
+    const checked = await unsign(state, env.SESSION_SECRET)
+    if (!checked || checked.t + STATE_TTL_SECONDS < Math.floor(Date.now() / 1000)) {
+      throw fail(400, 'bad-state', '登录状态已过期，请重新登录。')
+    }
+    if (!code) throw fail(400, 'no-code', 'GitHub 没有返回授权码。')
 
-/**
- * @param {Record<string, unknown>} kv
- * @param {number} limit
- * @param {number} offset
- */
-async function listComments(kv, limit, offset) {
-  const listed = await kv.list({ prefix: 'c:', limit: LIST_CAP })
-  const keys = (listed.keys ?? [])
-    .map((item) => item.name)
-    // key 里的 14 位毫秒前缀保证「字典序 = 时间序」，从尾部取就是最新
-    .sort()
-    .slice(-LIST_CAP)
-
-  const start = Math.max(0, keys.length - offset - limit)
-  const end = Math.max(0, keys.length - offset)
-  const slice = keys.slice(start, end)
-  const records = await Promise.all(slice.map((key) => kv.get(key)))
-  const items = records
-    .filter(Boolean)
-    .map((raw) => {
-      try {
-        return JSON.parse(raw)
-      } catch {
-        return null
-      }
+    const tokenRes = await fetch(OAUTH_TOKEN, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', 'user-agent': USER_AGENT },
+      body: new URLSearchParams({
+        client_id: String(env.GITHUB_CLIENT_ID),
+        client_secret: String(env.GITHUB_CLIENT_SECRET),
+        code,
+        redirect_uri: `${originOf(request)}/auth/callback`,
+      }).toString(),
     })
-    .filter(Boolean)
-    // 取出来是旧的在前，翻成新的在前
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    .map(publicComment)
+    const tokenJson = await tokenRes.json().catch(() => ({}))
+    const ghToken = tokenJson?.access_token
+    if (!tokenRes.ok || !ghToken) {
+      throw fail(502, 'oauth-failed', tokenJson?.error_description || '和 GitHub 换 token 失败。')
+    }
 
-  const nextOffset = offset + limit
-  return {
-    items,
-    total: keys.length,
-    nextCursor: nextOffset < keys.length ? String(nextOffset) : null,
-    capped: keys.length >= LIST_CAP,
+    const userRes = await github('/user', { token: ghToken })
+    if (!userRes.ok) throw fail(502, 'github-user-failed', '拿不到 GitHub 用户信息。')
+    const ghUser = await userRes.json()
+
+    const session = await issueSession(env.SESSION_SECRET, {
+      login: ghUser.login,
+      name: ghUser.name || '',
+      avatar: ghUser.avatar_url || '',
+      id: ghUser.id,
+      gh: ghToken,
+    })
+    /* token 放 fragment：不会进 Referer、不会进服务端日志（URL 本身会进，fragment 不会） */
+    return redirect(`${siteUrl(env)}/talk/#token=${session}`)
   }
+
+  /* ── GET /auth/me ────────────────────────────────────────────────────── */
+  if (path === '/auth/me' && method === 'GET') {
+    const session = await readSession(request, env)
+    if (!session) throw fail(401, 'unauthorized', '登录已失效，请重新登录。')
+    return json(
+      {
+        user: {
+          login: session.l,
+          name: session.n || '',
+          avatar: session.a || '',
+          id: session.id,
+          admin: isAdmin(env, session.l),
+        },
+      },
+      { headers: NO_STORE },
+    )
+  }
+
+  /* ── POST /auth/logout ───────────────────────────────────────────────── */
+  if (path === '/auth/logout' && method === 'POST') {
+    /* 无状态：服务端没有可删的会话，客户端丢掉 token 即可 */
+    return json({ ok: true }, { headers: NO_STORE })
+  }
+
+  throw notFound()
 }
 
 /**
  * @param {Request} request
- * @param {Record<string, unknown>} [env]
+ * @param {Record<string, any>} env
  */
-export async function handleTalkRequest(request, env = {}) {
-  if (request.method === 'OPTIONS') return preflight()
-
+export async function handleAuthRequest(request, env) {
   try {
-    const kv = requireKv(env)
-    const method = (request.method ?? 'GET').toUpperCase()
-    const segments = tailSegments(request, 'talk')
-    const route = (segments[0] ?? '').toLowerCase()
-
-    if (route === '' || route === 'info') {
-      if (method !== 'GET') fail(405, 'method-not-allowed', '只支持 GET')
-      const listed = await kv.list({ prefix: 'c:', limit: 1 })
-      return ok({ ok: true, hasComments: (listed.keys ?? []).length > 0 })
-    }
-
-    if (route === 'comments') {
-      /* /talk/comments/<id> —— 单条操作（目前只有删除） */
-      if (segments.length > 1) {
-        const id = decodeURIComponent(segments[1] ?? '')
-        if (!id) fail(400, 'invalid-id', '缺少评论 id')
-        if (method !== 'DELETE') fail(405, 'method-not-allowed', '只支持 DELETE')
-        const { user } = await requireUser(request, kv)
-        const raw = await kv.get(`c:${id}`)
-        if (!raw) fail(404, 'not-found', '评论不存在或已被删除')
-        /** @type {Record<string, unknown>} */
-        let comment
-        try {
-          comment = JSON.parse(raw)
-        } catch {
-          fail(404, 'not-found', '评论不存在或已被删除')
-        }
-        if (comment.uid !== user.id && !isAdmin(env, user)) {
-          fail(403, 'forbidden', '只能删自己的评论')
-        }
-        await kv.delete(`c:${id}`)
-        return ok({ ok: true })
-      }
-
-      if (method === 'GET') {
-        const url = new URL(request.url)
-        const limit = Math.min(
-          MAX_PAGE_SIZE,
-          Math.max(1, Number.parseInt(url.searchParams.get('limit') ?? '', 10) || DEFAULT_PAGE_SIZE),
-        )
-        const offset = Math.max(0, Number.parseInt(url.searchParams.get('cursor') ?? '', 10) || 0)
-        return ok(await listComments(kv, limit, offset))
-      }
-
-      if (method === 'POST') {
-        const { user } = await requireUser(request, kv)
-        await rateLimit(kv, `comment:${user.id}`, 6, 300)
-        const body = await readJson(request)
-        const text = cleanText(body.body)
-        if (!text) fail(400, 'empty-comment', '评论不能是空的')
-        if (text.length > MAX_COMMENT_LENGTH) {
-          fail(400, 'comment-too-long', `评论最多 ${MAX_COMMENT_LENGTH} 字`)
-        }
-        const now = Date.now()
-        const id = `${String(now).padStart(14, '0')}:${randomToken(6)}`
-        const comment = {
-          id,
-          uid: user.id,
-          name: user.name,
-          body: text,
-          createdAt: new Date(now).toISOString(),
-        }
-        // key 前缀 c: + 14 位毫秒 ⇒ kv.list 出来天然按时间升序
-        await kv.put(`c:${id}`, JSON.stringify(comment))
-        return ok({ comment: publicComment(comment) }, 201)
-      }
-
-      fail(405, 'method-not-allowed', '只支持 GET / POST')
-    }
-
-    fail(404, 'not-found', '没有这个接口')
+    return await handleAuth(request, env)
   } catch (error) {
     if (error instanceof Fail) return error.response
-    console.error('[talk] 评论处理失败：', error)
-    return json({ error: 'internal', message: '服务器开小差了，稍后再试' }, { status: 500 })
+    throw error
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════
+ * 路由：/talk/*
+ * ══════════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * @param {Request} request
+ * @param {Record<string, any>} env
+ */
+async function handleTalk(request, env) {
+  const url = new URL(request.url)
+  const path = url.pathname.replace(/^\/api/, '')
+  const method = (request.method || 'GET').toUpperCase()
+
+  /* ── GET /talk/comments ──────────────────────────────────────────────── */
+  if (path === '/talk/comments' && method === 'GET') {
+    const cursor = Math.max(0, Number(url.searchParams.get('cursor') || 0) || 0)
+    const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, Number(url.searchParams.get('limit') || DEFAULT_PAGE_SIZE) || DEFAULT_PAGE_SIZE))
+
+    const all = await loadComments(env)
+    const items = all.slice(cursor, cursor + limit)
+    const next = cursor + items.length
+    const session = await readSession(request, env)
+
+    return json(
+      {
+        items: items.map((item) => ({
+          ...item,
+          mine: Boolean(session && item.login === session.l),
+        })),
+        total: all.length,
+        nextCursor: next < all.length ? next : null,
+        capped: all.length >= MAX_COMMENTS,
+      },
+      { headers: NO_STORE },
+    )
+  }
+
+  /* ── POST /talk/comments ─────────────────────────────────────────────── */
+  if (path === '/talk/comments' && method === 'POST') {
+    const session = await readSession(request, env)
+    if (!session) throw fail(401, 'unauthorized', '请先登录再发言。')
+
+    const payload = await request.json().catch(() => null)
+    const body = String(payload?.body || '').trim()
+    if (!body) throw fail(400, 'empty', '写点什么再发吧。')
+    if (body.length > MAX_COMMENT_LENGTH) {
+      throw fail(400, 'too-long', `最多 ${MAX_COMMENT_LENGTH} 个字。`)
+    }
+
+    if (env.TALK_MOCK === '1' && env.MOCK_STORE) {
+      const comment = {
+        id: Date.now(),
+        body,
+        login: session.l,
+        name: session.n || '',
+        avatar: session.a || '',
+        createdAt: new Date().toISOString(),
+        url: '',
+        admin: isAdmin(env, session.l),
+        mine: true,
+      }
+      await env.MOCK_STORE.add(comment)
+      return json({ comment }, { status: 201, headers: NO_STORE })
+    }
+
+    if (!session.g) throw fail(401, 'unauthorized', '登录已失效，请重新登录。')
+    const res = await github(issuePath(env), { method: 'POST', token: session.g, body: { body } })
+    if (res.status === 401) throw fail(401, 'unauthorized', 'GitHub 登录已失效，请重新登录。')
+    if (!res.ok) throw fail(502, 'github-error', '发评论失败，GitHub 拒绝了这次请求。')
+    const created = await res.json()
+    listCache.delete(cacheKey(env))
+    const comment = publicComment(created, env)
+    return json({ comment: { ...comment, mine: true } }, { status: 201, headers: NO_STORE })
+  }
+
+  /* ── DELETE /talk/comments/<id> ──────────────────────────────────────── */
+  if (path.startsWith('/talk/comments/') && method === 'DELETE') {
+    const session = await readSession(request, env)
+    if (!session) throw fail(401, 'unauthorized', '请先登录。')
+    const id = decodeURIComponent(path.slice('/talk/comments/'.length))
+    if (!/^\d+$/.test(id)) throw fail(400, 'bad-id', '评论编号不对。')
+
+    if (env.TALK_MOCK === '1' && env.MOCK_STORE) {
+      const items = await env.MOCK_STORE.read()
+      const target = items.find((item) => String(item.id) === id)
+      if (!target) throw fail(404, 'not-found', '评论不存在或已被删除。')
+      if (String(target.login) !== session.l && !isAdmin(env, session.l)) {
+        throw fail(403, 'forbidden', '只有作者或管理员能删这条评论。')
+      }
+      await env.MOCK_STORE.remove(id)
+      return json({ ok: true }, { headers: NO_STORE })
+    }
+
+    if (!session.g) throw fail(401, 'unauthorized', '登录已失效，请重新登录。')
+    const res = await github(`${issuePath(env)}/${id}`, { method: 'DELETE', token: session.g })
+    if (res.status === 404) throw fail(404, 'not-found', '评论不存在或已被删除。')
+    if (res.status === 403) throw fail(403, 'forbidden', '只有作者或仓库管理员能删这条评论。')
+    if (!res.ok) throw fail(502, 'github-error', '删除失败，GitHub 拒绝了这次请求。')
+    listCache.delete(cacheKey(env))
+    return json({ ok: true }, { headers: NO_STORE })
+  }
+
+  throw notFound()
+}
+
+/**
+ * @param {Request} request
+ * @param {Record<string, any>} env
+ */
+export async function handleTalkRequest(request, env) {
+  try {
+    return await handleTalk(request, env)
+  } catch (error) {
+    if (error instanceof Fail) return error.response
+    return json({ error: 'server-error', message: '评论服务出错了，稍后再试。' }, { status: 500, headers: NO_STORE })
   }
 }

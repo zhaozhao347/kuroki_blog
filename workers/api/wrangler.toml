@@ -45,26 +45,20 @@ routes = [
   { pattern = "kuroki.top/api/*", zone_name = "kuroki.top" },
 ]
 
-# ── 存储 ────────────────────────────────────────────────────────────────
-# 三件事里只有浏览量要持久化（一个 key）。音乐不用 KV（直链只缓存在 isolate 内存
-# 15 分钟），Steam 也不用（走 caches.default，5 分钟）。
-# ★ 只有「浏览量」需要 KV；不绑定也能部署，`/views` 会回 503 并说明缺什么。
+# 浏览量：唯一自己需要的 KV（一个 key）。
 # ★ 2026-10-24 已接入（Namespace 名 VIEWS）。没这块时 `/views` 一直 503，
 #   「关于」页的浏览量会显示 0。
 [[kv_namespaces]]
 binding = "VIEWS"
 id = "200f6ba42b7f42fab85deb011f674a09"
 
-# 总评论（/talk）：账号、验证码、会话、评论全部落在这个 namespace。
-# ★ 本地 dev 不需要它 —— `plugins/vite-plugin-api-proxy.ts` 用
-#   `.dev-data/talk-kv.json` 模拟了同一套 KV 接口（get/put/delete/list）。
-#   真要上线时：创建 → 把打印的 id 填进来 → 重新 deploy。
-#   npx wrangler kv namespace create COMMENTS
-# 没绑定时的表现：`/api/auth/*` 与 `/api/talk/*` 全部回 503 并说明缺 COMMENTS，
-# 而不是静默失败（见 workers/api/src/talk.js 的 kvOf()）。
-# [[kv_namespaces]]
-# binding = "COMMENTS"
-# id = "<npx wrangler kv namespace create COMMENTS 打印的 id>"
+# ── 评论（/talk）：没有数据库 ──────────────────────────────────────────────
+# ★ 2026-11-29 按用户要求改成 **GitHub Issues 当评论区**：评论存在仓库的一个
+#   Issue 里，登录借用 GitHub OAuth，会话是 HMAC 签名 token。**不需要任何 KV。**
+#   这个文件里不用加 binding —— 只要把下面的 vars 填好，然后：
+#     npx wrangler secret put GITHUB_CLIENT_SECRET
+#     npx wrangler secret put SESSION_SECRET
+#   （GITHUB_CLIENT_ID 可以放 vars，密码类的一律用 secret。）
 
 [vars]
 # 只允许这些网易云歌曲 id 走这个代理（逗号分隔）。
@@ -73,12 +67,35 @@ id = "200f6ba42b7f42fab85deb011f674a09"
 # ★ 留空等于「谁都能用你的 Worker 代理任意网易云歌曲」，流量吃的是你的额度。
 ALLOWED_IDS = "1311002329,3371533046,1861779056"
 
-# 总评论的管理员邮箱（逗号分隔）：可以删除任何人的评论；留空 = 只能删自己的。
-# ADMIN_EMAILS = "you@example.com"
+# ── 评论（GitHub Issues）────────────────────────────────────────────────
+# 去哪建 OAuth App：GitHub → Settings → Developer settings → OAuth Apps → New。
+#   Homepage URL:              https://kuroki.top
+#   Authorization callback URL: https://api.kuroki.top/auth/callback
+# ★ callback 必须与 Worker 的实际域名一致（GitHub 会逐字比对）。
+# GITHUB_CLIENT_ID = "Ov23li..."
+# GITHUB_CLIENT_SECRET 用 `npx wrangler secret put GITHUB_CLIENT_SECRET` 写。
 
-# ★ 生产**必须**是 0：为 1 时 `/api/auth/code` 会把验证码直接写进响应（devCode），
-#   等于任何知道邮箱的人都能注册。本地 dev 由插件默认注入 "1"。
-TALK_DEV_ECHO = "0"
+# 评论存在哪个仓库的哪个 Issue 里（owner/repo + Issue 编号）。
+# ★ 这个 Issue 建议单独建、标题就叫「评论」，别和别的 Issue 混用 ——
+#   Worker 会把它的**全部评论**当成站内评论展示。
+# GITHUB_REPO = "zhaozhao347/kuroki_blog"
+# GITHUB_ISSUE = "1"
+
+# 会话签名密钥（HMAC-SHA256）。**必须是随机长字符串**，换掉 = 所有人重新登录：
+#   npx wrangler secret put SESSION_SECRET
+# 生成：node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+
+# 回跳站点地址（OAuth 成功后 302 到这里，token 放 #fragment）。
+# 本地 dev 由插件注入 http://localhost:5173；线上必须是 https://kuroki.top
+SITE_URL = "https://kuroki.top"
+
+# 可选：只读用的 GitHub token，只为把列表接口的限额从 60/时提到 5000/时。
+# 建议用只读 fine-grained token，只勾 public repo 的 Issues: Read。
+# GITHUB_READ_TOKEN = "github_pat_..."
+
+# 管理员（GitHub 登录名，逗号分隔）：可以删除任何人的评论。
+# ★ 仓库 owner 自动算管理员，这里只需要列别人。
+# ADMIN_LOGINS = "some-friend"
 
 # Steam：填 17 位 steamID64。用 ResolveVanityURL 换一次就贴死在这里，
 # 省掉每次请求都解析一遍 vanity 名：

@@ -29,7 +29,7 @@
       改 hero 逐字浮水 / 播放律动先读 §5.18（只 hero、逐字栅格化会掉到个位数 fps）
       动 AppLoader 时序 / 首屏空白 / 水体初始化先读 §5.14（clip-path 打字机 + warm-up 闸门 + boot.ts）
       改 SEO / 预渲染 / head 先读 §5.19（canonical 尾斜杠 + 两处 meta 必须同口径）
-      改评论 / 账号 / 鉴权 / 限流先读 §5.20（Bearer 不用 Cookie + 评论无索引 + 上线三件事）
+      改评论 / 账号 / 鉴权 / 限流先读 §5.20（GitHub Issues 存评论 + 签名会话 + 上线三件事）
 ```
 
 **当前状态**：
@@ -1682,50 +1682,52 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
 ★ `content/pages/about.md` **正文为空**，内容全在 frontmatter（name / tagline / links / cover）⇒
   about 的静态块靠 frontmatter 渲染，加新字段记得两处同步。
 
-### 5.20 评论（/talk）：邮箱账号 + 无状态鉴权 + Cloudflare KV（2026-11-29）
+### 5.20 评论（/talk）：GitHub Issues 当评论区 + OAuth 登录（2026-11-29）
 
-背景（用户 m00656）：要一个**评论**功能（页面就叫「评论」，不叫「总评论」，见 m00965），
-账号/鉴权「相对完善」，邮箱登录，架构保持 serverless，持久化用 CF 的 KV。澄清后定了四件事：
-**独立页面 `/talk` + 导航新增**（不是文章底部）、**邮箱 + 密码 + 注册验证码**、
-**先不接真实邮件（dev 回显验证码）**、**先本地跑通，暂不部署 Worker**。
+背景：用户先要「总评论」（m00656，邮箱账号 + CF KV），做完后**当天改主意**（m01099）：
+「换个思路，我们不用kvdb存了，我们用github Issues存，把Issues当评论区」。
+页面就叫「评论」，不叫「总评论」（m00965）。澄清后定：**发评论必须 GitHub 账号登录（OAuth）**、
+**全站一个 Issue 当评论区**（不是每篇文章一个）。
 
 | 件 | 作用 |
 | --- | --- |
-| `workers/api/src/talk.js` | 全部后端：`/api/auth/*`（code / register / login / logout / me / password / reset）+ `/api/talk/*`（列表 / 发 / 删） |
-| `workers/api/src/http.js` | 路由表加 auth / talk；CORS 放行 `DELETE` 与 `Authorization`（Bearer 无 cookie ⇒ `*` 仍安全） |
+| `workers/api/src/talk.js` | 全部后端：`/auth/status`、`/auth/login`（302 GitHub）、`/auth/callback`（302 回站）、`/auth/me`、`/auth/logout` + `/talk/comments`（GET / POST / DELETE） |
+| `workers/api/src/http.js` | 路由表 auth / talk；CORS 放行 `DELETE` 与 `Authorization`（Bearer 无 cookie ⇒ `*` 仍安全） |
 | `workers/api/src/index.js` | `case 'auth'` / `case 'talk'` —— **不进** edgeCached |
-| `src/composables/talk.ts` | 前端契约层：token 读写、401 自动登出、评论 CRUD、`TalkError`（status + code + 中文 message） |
-| `src/views/TalkView.vue` | 登录 / 注册 / 重置三态共用一个表单 + 身份条 + 评论框 + 列表（正文交给 `MarkdownRenderer`） |
-| `plugins/vite-plugin-api-proxy.ts` | dev 把 `/api/*` **直接喂给同一个 Worker**（`worker.fetch`），存储换成 `fileKV('.dev-data/talk-kv.json')` |
+| `src/composables/talk.ts` | 前端契约层：token 读写、`#token=` 回跳收口、401 自动登出、评论 CRUD、`TalkError` |
+| `src/views/TalkView.vue` | 「用 GitHub 登录」卡 + 身份条（头像 / 登录名）+ 评论框 + 列表（正文交给 `MarkdownRenderer`） |
+| `plugins/vite-plugin-api-proxy.ts` | dev 把 `/api/*` **直接喂给同一个 Worker**（`worker.fetch`）；`TALK_MOCK=1` + `mockTalkStore('.dev-data/talk-mock.json')` 假登录 |
 | `src/router/index.ts` + `DefaultLayout.vue` | `/talk` 路由 + NAV_ITEMS 第 6 项 `Talk`（≤380px 隐藏 Home，logo 即首页入口） |
 | `vite-plugin-seo.ts` + `src/seo.ts` | `/talk/` 的预渲染与运行时 head（§5.19 的同口径规则同样适用） |
 
-★ **dev 与线上共用同一份业务逻辑**：插件不是「另写一套 mock」，而是
-  `worker.fetch(request, talkEnv, { waitUntil })`。所以路由、CORS、限流、错误文案
-  在本地和线上逐字一致，只换存储（fileKV ↔ 真 KV）。改 `workers/api/src/*.js` 后 Vite 会自己重启。
-★ **token 放 `localStorage` + `Authorization: Bearer`，不用 Cookie**：cookie 会自动随请求发出，
-  得再配 SameSite / CSRF token；Bearer 只在本站 JS 主动加，天然没有 CSRF 面。
-  代价是 XSS 能偷 token ⇒ **评论正文必须走 `MarkdownRenderer`**（`html:false` + DOMPurify），
-  不许自己拼 HTML、不许裸 `v-html`。
-★ **评论没有 index 数组**：key 是 `c:<14 位毫秒>:<rand>`，列表走 `kv.list({prefix:'c:'})`
-  （`LIST_CAP=500`，页大小 30、游标是 offset）。别为了「分页快」加 read-modify-write 的索引 ——
-  KV 最终一致 + 并发写会直接丢评论。
-★ **客户端权限只是显示层**：`canDelete()` 决定按钮出不出现，服务端仍按
-  「本人 or `ADMIN_EMAILS`」再判一次。改权限别只改前端。
-★ 密码 PBKDF2-SHA256（120k 迭代、16 字节盐、`pbkdf2$iter$salt$hash`）；会话 32 字节随机 token、TTL 30 天；
-  验证码 6 位、10 分钟、60 秒冷却、最多试 5 次；限流全是 KV 固定窗口（发码 / 注册 / 登录 / 改密 / 发评论）。
+★★ **没有数据库**：评论就是那个 Issue 的 comments，登录态是 **HMAC 签名 token**
+（`base64url(payload).base64url(HMAC-SHA256)`，payload 带 GitHub access token 与过期时间，30 天），
+服务端**不存会话表**。发 / 删评论都是拿**访客本人的** GitHub token 打 GitHub API（`public_repo`）。
+★ 好处：不存密码、不发邮件、数据有审计与备份、审核在 GitHub 网页就能做、零存储成本。
+ 代价：访客必须有 GitHub 账号。
+★ **token 走 `#fragment` 回跳**（`<SITE_URL>/talk/#token=…`）并立刻 `replaceState` 抹掉：
+  fragment 不进 Referer、不进服务端日志。
+★ **token 放 `localStorage` + `Authorization: Bearer`，不用 Cookie**：无 CSRF 面；
+  代价是 XSS 能偷 token ⇒ **评论正文必须走 `MarkdownRenderer`**，不许拼 HTML / 裸 `v-html`。
+★ **`mine` 由服务端按会话算**（列表每条都带），前端 `canDelete()` 只是显示层；
+  服务端删之前再判「本人 or 管理员」（`ADMIN_LOGINS` + 仓库 owner 自动算）。
+★ 列表 20 秒内存缓存 `listCache`；GitHub 列表最多取 3 页 × 100 条，游标是 offset。
+  可选 `GITHUB_READ_TOKEN` 把只读限额从 60/时 提到 5000/时。
 
-★★ **上线前必须补齐三件，缺一不可**（现在都还没做）：
-  1. `wrangler.toml` 里 `[[kv_namespaces]] binding="COMMENTS"`（`npx wrangler kv namespace create COMMENTS`）；
-  2. `TALK_DEV_ECHO = "0"` —— 为 `1` 时 `/api/auth/code` 会把验证码直接回给调用方，等于谁都能注册；
-  3. `issueCode()` 里的发信段换成真实服务（Resend / MailChannels 之类）—— 现在只在响应里回显 `devCode`。
-  另外：**先 deploy Worker，再推前端**。反了的话 `/talk` 的每个 API 都是 503，页面看着像坏了。
+★★ **上线前必须补三件，缺一不可**（现在都还没做，因为本机没有 CF / GitHub 凭据）：
+  1. 在仓库里建一个标题为「评论」的 Issue（全站只用一个），把编号填进 `GITHUB_ISSUE`；
+  2. 建 GitHub OAuth App：callback 必须是 `https://api.kuroki.top/auth/callback`，
+     `GITHUB_CLIENT_ID` 放 vars、`GITHUB_CLIENT_SECRET` 用 `wrangler secret put`；
+  3. `SESSION_SECRET` 用 `wrangler secret put`（随机 32 字节 hex），再 `wrangler deploy`。
+  另外：**先 deploy Worker，再推前端**。反了的话 `/talk` 会回 503，页面显示「评论服务还没就绪」。
 
-★ 本地验收（2026-11-29，dev 5173 + 无头 Edge）：注册（读 `.dev-code`）→ 发评论 → 刷新后
-  token 从 localStorage 恢复、评论仍在 → 删除（两次点击确认，`DELETE` 200）→ 退出（token 清空）；
-  6 项导航在 390px 无横向溢出、320px 隐藏 Home；控制台 0 错误。
-  ⚠️ 整页 reload 会重播 `AppLoader`，自动化点击要等遮罩消失（遮罩是 `position: fixed` 且 z-index 很高，
+★ 本地验收（2026-11-29，dev 5173 + 无头 Edge，`TALK_MOCK=1`）：点「用 GitHub 登录」→
+  302 回 `#token=` → 身份条 `本地测试 @dev-human`；发评论 → 列表出现、Markdown 生效；
+  刷新后 token 恢复、评论仍在、删除按钮在（`mine` 来自服务端）；两次点击删除 → 列表清空；
+  退出 → token 清空、登录卡回来；控制台 0 错误；390px 无横向溢出。
+  ⚠️ 整页 reload 会重播 `AppLoader`，自动化点击要等遮罩消失（遮罩 `position: fixed` 且 z-index 很高，
   点早了什么按钮都点不动 —— 这不是按钮的 bug）。
+
 
 
 ### 6.1 TS 6 弃用 `baseUrl`
