@@ -213,9 +213,6 @@ onBeforeUnmount(stopObserving)
     <header class="page-head">
       <span v-if="total" class="u-h4 u-muted">共 {{ total }} 条</span>
       <h1 class="u-h1-cn" v-reveal>评论</h1>
-      <p class="page-lead u-main u-muted">
-        想到什么就写下来。用 GitHub 登录后才能发言，说出去的话对所有人可见。
-      </p>
     </header>
 
     <!-- 提示条：错误红、成功中性（不用绿色 —— 全站只有两色） -->
@@ -275,7 +272,7 @@ onBeforeUnmount(stopObserving)
       :maxlength="2000"
       :posting="posting"
       :disabled="!isLoggedIn"
-      :placeholder="isLoggedIn ? '写点什么…支持 Markdown 和表情' : '登录后就能在这里发言'"
+      :placeholder="isLoggedIn ? '请给小站来点宝贵意见吧！' : '登录后就能在这里发言'"
       :submit-label="isLoggedIn ? '发表' : '发表'"
       @submit="submitComment"
     />

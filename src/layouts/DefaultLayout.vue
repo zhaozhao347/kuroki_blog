@@ -387,12 +387,6 @@ watch(
               <span>Vue + Vite 构建</span>
             </div>
           </div>
-
-          <div class="footer-contact">
-            <p class="u-main footer-contact-text">
-              这个博客会一直写下去。如果你也在做类似的事，欢迎交流。
-            </p>
-          </div>
         </div>
       </div>
     </footer>
@@ -969,18 +963,7 @@ watch(
   gap: 0.45rem 0.9rem;
 }
 
-/* 联系方式：15→-1 列 */
-.footer-contact {
-  grid-column: 15 / -1;
-}
-
-.footer-contact-text {
-  /* ★ 33ch → 20em（2026-10-21）：ch = 数字 "0" 的宽度，中文字符约两倍宽，
-     用它量中文段落的换行点完全不可预期（ProjectListView 的 .page-lead
-     已经踩过一次，注释里写着「中文句子用 em」）。
-     20em ≈ 20 个汉字一行，两行把这句话排完，行尾也稳定。 */
-  max-width: 20em;
-}
+/* 页脚左侧是链接 + 版权行（原右侧那句联系方式文案已按用户要求删掉） */
 
 @media (max-width: 991px) {
   .footer {
@@ -989,10 +972,6 @@ watch(
 
   .footer-legal {
     grid-column: 1 / span 12;
-  }
-
-  .footer-contact {
-    grid-column: 13 / -1;
   }
 }
 
@@ -1005,10 +984,6 @@ watch(
     display: flex;
     flex-flow: column;
     gap: 1.5rem;
-  }
-
-  .footer-contact {
-    order: -1;
   }
 }
 </style>

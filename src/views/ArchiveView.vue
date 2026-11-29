@@ -39,9 +39,6 @@ const shown = computed(() => groups.value.reduce((n, g) => n + g.items.length, 0
         {{ shown }} / {{ postTotal }} 篇 · {{ groups.length }} 个月
       </span>
       <h1 class="u-h1-cn" v-reveal>归档</h1>
-      <p class="page-lead u-main u-muted">
-        把文章按年月摊开，用来回看。
-      </p>
     </header>
 
     <!-- 年份筛选：只有跨年才出现（单年时是纯噪声） -->
