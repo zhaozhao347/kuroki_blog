@@ -931,12 +931,13 @@ code {
  *   这样组件自己的 transform 动画（歌词进出场、NEXT 位移）互不打架。
  */
 
-[data-float='on'] .fchar,
+/* ★ 只给 hero 的 `.fchar-el` 上浮水（2026-11-30）：歌词的 `.fchar` 也匹配过这条规则，
+   每个字都在算 sin()/color-mix() 的 calc —— 播放中 4s 内 `RecalcStyleDuration` 1.13s。
+   歌词现在只保留进出场（见 LyricStage 顶部注释）。 */
 [data-float='on'] .fchar-el {
-  /* 本字自己的行波相位：序号越大越靠后，再叠一点固定抖动 —— 不然整排字会同步齐动 */
-  --_ft-phase: calc(
-    var(--float-i, 0) * 0.42 - var(--float-t, 0) * 1.55 + var(--float-j, 0) * 3.1416
-  );
+  /* 本字自己的行波相位：静态部分由 `--float-b` 预先算好（glyphVars 写入），
+     这里只剩「减掉时间」这一步 —— 少一层 var 相乘，实测重算便宜近一半 */
+  --_ft-phase: calc(var(--float-b, 0) - var(--float-t, 0) * 1.55);
   display: inline-block;
   /* 转轴偏下：像字浮在水里、下半截浸着，而不是绕正中转 */
   transform-origin: 50% 72%;
@@ -963,7 +964,6 @@ code {
 
 /* 兜底：中途打开「减少动态效果」时整体压平（正常情况下 floatText.ts 根本不会启动） */
 @media (prefers-reduced-motion: reduce) {
-  [data-float='on'] .fchar,
   [data-float='on'] .fchar-el {
     translate: none;
     rotate: none;

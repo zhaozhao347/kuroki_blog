@@ -112,6 +112,8 @@ let fluid: WebGLFluidEnhanced | null = null
 let ambientTimer: ReturnType<typeof setInterval> | null = null
 let onVisibility: (() => void) | null = null
 let io: IntersectionObserver | null = null
+/** 自己接管画布尺寸（库的 resizeCanvas 每帧读 clientWidth 会强制同步布局，见 onMounted） */
+let sizeObserver: ResizeObserver | null = null
 let idleTimer: number | null = null
 let disposed = false
 /** 镜像库内部的 paused：官方 API 只有 togglePause() 这个**翻转**开关，没法直接设值，
@@ -263,6 +265,36 @@ onMounted(async () => {
   inst.start()
   fluid = inst
 
+  /* ★★ 拆掉库的「每帧读 clientWidth」——播放态最大的一笔主线程开销（2026-11-30）。
+   *
+   *   库的 update() 每帧都调 `resizeCanvas()`，而它第一件事就是读
+   *   `canvas.clientWidth / clientHeight`。一旦这一帧里有别的地方改过样式
+   *   （首屏的逐字浮水每 33ms 写一次 `--float-*`），这个读就会**强制同步布局**，
+   *   把整页的 style/layout 都在这一帧里结清。实测播放中 9s：
+   *   `resizeCanvas` 自占用 **849ms**（≈94ms/s），是当时最大的单点开销。
+   *
+   *   现在改成：`resizeCanvas` 直接返回 false（永不重建 framebuffer），
+   *   尺寸改由 ResizeObserver 在**真的变化时**算一次、必要时手动 initFramebuffers()。
+   *   库的判断是 `resizeCanvas() && initFramebuffers()`，返回 false 就什么都不做。
+   */
+  const simCanvas = (sim as unknown as { canvas?: HTMLCanvasElement } | undefined)?.canvas
+  const simInit = (sim as unknown as { initFramebuffers?: () => void } | undefined)?.initFramebuffers
+  if (sim && simCanvas) {
+    ;(sim as unknown as { resizeCanvas(): boolean }).resizeCanvas = () => false
+    const applySize = () => {
+      const w = Math.max(1, Math.floor(simCanvas.clientWidth * bufDpr))
+      const h = Math.max(1, Math.floor(simCanvas.clientHeight * bufDpr))
+      if (simCanvas.width === w && simCanvas.height === h) return
+      simCanvas.width = w
+      simCanvas.height = h
+      simInit?.()
+    }
+    if (typeof ResizeObserver === 'function') {
+      sizeObserver = new ResizeObserver(applySize)
+      sizeObserver.observe(host)
+    }
+  }
+
   if (OPEN_SPLATS > 0) inst.multipleSplats(OPEN_SPLATS)
   /* ★ 一起手就暂停：没人碰它的时候一点都不能动（paused 时库连重绘都不做）。
      用 togglePause() 的返回值对齐自己镜像的 paused。 */
@@ -314,6 +346,8 @@ onBeforeUnmount(() => {
   onVisibility = null
   io?.disconnect()
   io = null
+  sizeObserver?.disconnect()
+  sizeObserver = null
   const host = hostEl.value
   for (const ev of WAKE_EVENTS) host?.removeEventListener(ev, keepAwake, { capture: true })
 
