@@ -63,6 +63,14 @@ const songs: Song[] = [
     /* 专辑名与曲名相同，省掉（见 Song.album 的说明） */
     duration: 216.75,
   },
+  {
+    id: '1861779056',
+    slug: 'sorrowful',
+    title: 'Sorrowful',
+    artist: 'WHIZZ',
+    /* 专辑名与曲名相同，省掉（见 Song.album 的说明） */
+    duration: 293.244,
+  },
 ]
 
 /**
