@@ -28,7 +28,3 @@ dist-ssr
 
 # dev 中间件的「文件版 KV」：账号与评论的本地数据（个人邮箱、密码哈希都在里面）
 .dev-data/
-
-# labs/tools：独立的 Cloudflare Worker 应用（本地状态与 secrets 不入库）
-labs/tools/.wrangler/
-labs/tools/.dev.vars
