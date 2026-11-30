@@ -1,0 +1,164 @@
+:root {
+  --brand: #0631bb;
+  --text: #fff8e7;
+  --bg-top: color-mix(in srgb, var(--brand) 74%, #4fd2ff);
+  --line: color-mix(in srgb, var(--text) 18%, transparent);
+  --muted: color-mix(in srgb, var(--text) 62%, transparent);
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans SC', sans-serif;
+  color: var(--text);
+  background: var(--brand);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, var(--bg-top), var(--brand));
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.1rem clamp(1rem, 4vw, 3rem);
+  border-bottom: 1px solid var(--line);
+}
+
+.logo {
+  color: var(--text);
+  text-decoration: none;
+  font-family: var(--mono);
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+.logo span { color: var(--muted); font-weight: 400; }
+
+.links { display: flex; gap: 1.2rem; }
+.links a {
+  color: var(--muted);
+  text-decoration: none;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+.links a:hover { color: var(--text); }
+
+.wrap { flex: 1; width: 100%; max-width: 46rem; margin: 0 auto; padding: clamp(2rem, 6vw, 4rem) 1.25rem 3rem; }
+
+.title { font-size: clamp(2.4rem, 8vw, 3.6rem); line-height: 1.1; margin: 0 0 0.6rem; }
+.lead { color: var(--muted); margin: 0 0 2rem; line-height: 1.8; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1.2rem; }
+
+.tab {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  padding: 0.45rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab.is-on { background: var(--text); color: var(--brand); border-color: var(--text); }
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--brand) 55%, transparent);
+}
+
+textarea, .line {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, #000 12%, transparent);
+  color: var(--text);
+  padding: 0.7rem 0.8rem;
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  line-height: 1.7;
+  resize: vertical;
+}
+textarea { min-height: 9rem; }
+textarea:focus, .line:focus { outline: 2px solid color-mix(in srgb, var(--text) 55%, transparent); outline-offset: 2px; }
+
+.row { margin-bottom: 0.6rem; }
+
+.actions { display: flex; gap: 0.6rem; margin-top: 0.8rem; flex-wrap: wrap; }
+
+.btn {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--text);
+  background: var(--text);
+  color: var(--brand);
+  cursor: pointer;
+}
+.btn.ghost { background: transparent; color: var(--text); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+
+.out {
+  margin: 0.9rem 0 0;
+  padding: 0.8rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, #000 18%, transparent);
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 1.5rem;
+}
+
+.stats { display: grid; gap: 0.35rem; margin-top: 0.9rem; }
+.stat {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px dashed var(--line);
+}
+.stat span { color: var(--muted); }
+.stat b { font-family: var(--mono); font-weight: 500; }
+
+.hint {
+  margin-top: 1rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, #ff5a5a 22%, transparent);
+  border: 1px solid color-mix(in srgb, #ff5a5a 45%, transparent);
+  font-size: 0.88rem;
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 1.4rem clamp(1rem, 4vw, 3rem);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-family: var(--mono);
+}
+
+@media (max-width: 560px) {
+  .title { font-size: 2.2rem; }
+  .foot { flex-direction: column; gap: 0.3rem; }
+}
