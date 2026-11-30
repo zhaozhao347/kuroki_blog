@@ -119,10 +119,35 @@ let disposed = false
 /** 镜像库内部的 paused：官方 API 只有 togglePause() 这个**翻转**开关，没法直接设值，
  *  所以自己记一份，只在真正需要变的时候翻一次。 */
 let paused = false
+/** 库的 simulation 实例：update 循环、paused、rAF 句柄都挂在它身上 */
+let simRef: { paused?: boolean; animationFrameID?: number; update?: () => void } | null = null
+/** 空闲时是否已把库的 rAF 循环**彻底停掉**。
+ *  ★ paused 只是不 step，库的 update() 末尾仍会 render(null) —— 也就是停下来之后
+ *  还在每帧重画同一张图（200Hz 屏 = 每秒 200 次纯浪费）。 */
+let simLoopStopped = false
+
+function stopSimLoop(): void {
+  if (!simRef || simLoopStopped) return
+  if (simRef.animationFrameID) cancelAnimationFrame(simRef.animationFrameID)
+  simRef.animationFrameID = 0
+  simLoopStopped = true
+}
+
+function startSimLoop(): void {
+  if (!simRef || !simLoopStopped) return
+  simLoopStopped = false
+  if (simRef.update) simRef.animationFrameID = requestAnimationFrame(simRef.update)
+}
 
 function setPaused(want: boolean): void {
   if (!fluid || paused === want) return
   paused = fluid.togglePause() // 返回翻转后的真实状态
+  if (paused) {
+    /* 停 step 之后库还要把这一帧 render 一次；等两帧（上屏）再彻底停循环 */
+    requestAnimationFrame(() => requestAnimationFrame(stopSimLoop))
+  } else {
+    startSimLoop()
+  }
 }
 
 /** 有人碰水体：立刻唤醒，并把「多久之后停」的计时器往后推 */
@@ -265,6 +290,28 @@ onMounted(async () => {
   inst.start()
   fluid = inst
 
+  /* ★★ 锁 60fps（2026-11-30）：库的 update() 直接跟显示器刷新率跑 —— 这台机器
+   *   200Hz，等于每秒多算 140 帧水彩；120/144Hz 屏同理多付 2–2.4 倍 GPU。
+   *   `update` 在构造时 bind 过，循环里用 `requestAnimationFrame(this.update)` 续帧，
+   *   所以覆盖实例上的这个方法就能插进节流：两次真实更新之间跳过若干帧，
+   *   跳过时必须自己续帧（真更新那一支由库里原函数续）。
+   *   `calcDeltaTime()` 把 dt 夹在 1/60 以内，跳帧不会让水流变快/变慢。 */
+  simRef = (sim as unknown as typeof simRef) ?? null
+  if (simRef?.update) {
+    const rawUpdate = simRef.update
+    const FRAME_MS = 1000 / 60
+    let lastRun = 0
+    simRef.update = (): void => {
+      const now = performance.now()
+      if (now - lastRun < FRAME_MS - 2) {
+        if (simRef?.update) simRef.animationFrameID = requestAnimationFrame(simRef.update)
+        return
+      }
+      lastRun = now
+      rawUpdate()
+    }
+  }
+
   /* ★★ 拆掉库的「每帧读 clientWidth」——播放态最大的一笔主线程开销（2026-11-30）。
    *
    *   库的 update() 每帧都调 `resizeCanvas()`，而它第一件事就是读
@@ -299,6 +346,8 @@ onMounted(async () => {
   /* ★ 一起手就暂停：没人碰它的时候一点都不能动（paused 时库连重绘都不做）。
      用 togglePause() 的返回值对齐自己镜像的 paused。 */
   if (!paused) paused = inst.togglePause()
+  /* 一起手就是暂停态 -> 两帧后把循环彻底停掉（否则它会一直重画同一张空水） */
+  if (paused) requestAnimationFrame(() => requestAnimationFrame(stopSimLoop))
 
   for (const ev of WAKE_EVENTS) host.addEventListener(ev, keepAwake, { capture: true, passive: true })
 
@@ -338,6 +387,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  stopSimLoop()
   if (ambientTimer) clearInterval(ambientTimer)
   ambientTimer = null
   if (idleTimer != null) window.clearTimeout(idleTimer)
