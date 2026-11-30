@@ -18,8 +18,27 @@
  */
 import { json, preflight } from './http.js'
 
-/** KV 里存总数的 key —— 故意是单数，以后要分日统计再加 `day:2026-10-09` 这类 key */
-const KEY = 'total'
+/** KV 里存总数的 key —— 故意是单数，以后要分日统计再加 `day:2026-10-09` 这类 key
+ *
+ *  ★ 2026-11-30 从 `total` 换成 `total:v2`：旧值被自己和朋友的访问灌得不真实
+ *    （用户 m03589），换个 key 等于从 0 重新计。旧数据没删，还在 `total` 里，
+ *    要回滚把这里改回 'total' 即可。 */
+const KEY = 'total:v2'
+
+/** 站长的出口 IP（逗号分隔，支持前缀匹配）—— 可选，配在 `[vars] OWNER_IPS`。
+ *  ★ 这只是**兜底**：前端已经有 `?owner=1` 的浏览器标记（更准）。
+ *    按 IP 排会误伤同 CGNAT 下的其他访客，也会因为家宽 IP 漂移而失效，
+ *    所以默认留空、不配。 */
+function isOwnerIp(request, env) {
+  const list = String(env.OWNER_IPS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!list.length) return false
+  const ip = request.headers.get('cf-connecting-ip') ?? ''
+  if (!ip) return false
+  return list.some((entry) => ip === entry || ip.startsWith(entry))
+}
 
 export async function handleViewsRequest(request, env = {}) {
   if (request.method === 'OPTIONS') return preflight()
@@ -46,6 +65,10 @@ export async function handleViewsRequest(request, env = {}) {
   const headers = { 'cache-control': 'no-store' }
 
   if (method === 'GET') return json({ views }, { headers })
+
+  /* ★ 站长的访问不计：要么前端带了 `?owner=1` 标记（前端已经不发 POST），
+     要么出口 IP 命中 `OWNER_IPS`（兜底）。命中就只回当前数、不 +1。 */
+  if (isOwnerIp(request, env)) return json({ views }, { headers })
 
   const next = views + 1
   await kv.put(KEY, String(next))
