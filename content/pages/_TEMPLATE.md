@@ -3,7 +3,7 @@ title: 页面标题（会渲染成面板里的大标题）
 date: 2026-01-01
 eyebrow: 页眉小字（如「关于」）
 summary: 标题下面那段引言，一句话说清这一页是什么。
-cover: assets/avatar.jpg
+cover: assets/avatar.avif
 name: 卡片上的名字
 tagline: 卡片上的签名 / 一句话
 links:

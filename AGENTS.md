@@ -870,6 +870,13 @@ CDN 实测带 `Access-Control-Allow-Origin: *`（Web Audio 能取到数据、波
 | `scripts/model-prepare.mjs`（`npm run model:prepare -- 模型.glb`） | 压缩 + 硬门槛 |
 | `scripts/budget.mjs`（`npm run budget` / `budget:check`，已接进 `npm run check`） | 首屏 ≤88 KB gz、单 chunk ≤150 KB gz、单个大二进制 ≤1.5 MB raw |
 
+★ **文章配图一律 AVIF + 限宽 1800px**（2026-11-30）：`npm run images:optimize`
+（`scripts/optimize-images.mjs`，`sharp` 只在 devDependency）。实测 26 张 1529 KB → **276 KB（−82%）**，
+`dist` 里的图片总重 1.49 MB → 0.27 MB。脚本会把 `content/**` 里的引用（含 `cover:`）同步改扩展名，
+只在省 ≥15% 时才替换、替换后删原图。**别手工一张张压** —— 文件名带 hash，漏改引用就是 404。
+★ 输出质量 q=58：照片与截图肉眼看不出差别（对照图 `docs/reports/img-q-*.png`），
+但**极小字号截图**（老版 246×251 那种）会略微发软，可对单张调高。`--dry` 只报数字不写文件。
+
 ★ ~~`src/composables/deferredAsset.ts` + `src/components/DeferredStage.vue`~~
 （占位 → 空闲预取 → 进度 → Loader 之后交叉淡入）**已于 2026-10-08 大清洗删除**：
 `three` 根本没装回来、全仓零引用 —— 留着只是给「将来」看的代码。
@@ -1285,6 +1292,8 @@ links:                                    # 可选：YAML 数组
 | `pressureIterations` | `10`（低端 `6`） | 每帧十几趟全屏 pass 里最贵的那一组 |
 | `probeFramesOnce()` | 首次交互量 90 帧 | p75 > 26ms 就运行时 `simulation.shading = false`（显示 pass 最贵的一层，且**不用重建 framebuffer**） |
 | IntersectionObserver | 出视口即停 | 只停不自动唤醒，仍守「没人碰就不动」 |
+| **帧率上限 60fps** | 覆盖 `sim.update` 插时间片节流 | 库的 `update()` 直接跟显示器刷新率跑。这台机器 200Hz = 每秒多算 140 帧水彩，120/144Hz 屏同理多付 2–2.4 倍 GPU。`update` 构造时 bind 过、循环里 `requestAnimationFrame(this.update)` 续帧，所以覆盖实例方法即可；跳帧时必须自己续帧，真实更新那支由库里原函数续 |
+| **空闲彻底停帧** | `stopSimLoop()` / `startSimLoop()` | ★ `paused` 只是不 `step`，库的 `update()` 末尾**仍会 `render(null)`** —— 停下来之后还在每帧重画同一张图。现在暂停两帧后 `cancelAnimationFrame`，`keepAwake()` 再 `startSimLoop()`。实测空闲 draw 调用 **0/s**（原来 200/s），交互时 786/s ≈ 60fps × 13 pass |
 
 ★ 改分辨率**必须在 `start()` 之前**（库只在画布尺寸变化时重建 framebuffer，运行中改无效）；
 `shading` 是唯一能在运行时改的画质开关。

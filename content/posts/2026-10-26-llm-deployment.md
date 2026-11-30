@@ -51,7 +51,7 @@ summary: 把一台洋垃圾服务器改造成本地大模型主机的全过程�
 
 LM Studio 提供了一个本地 API 服务器，它默认只监听 `127.0.0.1`（本地回环）。我们要做的是让它监听网卡，所以先放行端口 —— 这里我改成了 40000：
 
-![LM Studio 的本地 API 服务器设置，基础 URL 是 http://localhost:40000/v1](assets/llm-deploy-net-discovery.jpg)
+![LM Studio 的本地 API 服务器设置，基础 URL 是 http://localhost:40000/v1](assets/llm-deploy-net-discovery.avif)
 
 ```
 # 先放行服务器端口
@@ -77,12 +77,12 @@ LM Studio 的 GUI 里没有网络配置，得直接改配置文件。`~/.lmstudi
 
 在服务器上 ping 一下：
 
-![服务器上 ping 客户端](assets/llm-deploy-ping-server.png)
+![服务器上 ping 客户端](assets/llm-deploy-ping-server.avif)
 
 再在客户端 ping 一下：
 
-![客户端 ping 服务器](assets/llm-deploy-ping-client.png)
+![客户端 ping 服务器](assets/llm-deploy-ping-client.avif)
 
-![客户端 ping 服务器（第二次）](assets/llm-deploy-ping-client-2.png)
+![客户端 ping 服务器（第二次）](assets/llm-deploy-ping-client-2.avif)
 
 成功。之后在 CC Switch 里稍微配置一下供应商，就能愉快地用上本地 LLM 了。
