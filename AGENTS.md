@@ -93,7 +93,7 @@ public/favicon.ico      # 站点图标：多尺寸 16/32/48（PNG 载荷的 ICO�
 workers/api/            # 边缘函数：**一个 Worker 三件事**（/views 浏览量 + /music 音频转发 + /steam Steam 资料，见 §5.16）★ 不在任何 tsconfig 的 include 里 ⇒ 纯 JS + 同名 .d.ts
 ├─ src/index.js         # Worker 入口：按首段路由分发 + 全局 OPTIONS
 ├─ src/http.js          # json() / preflight() / CORS 头 / 路由表
-├─ src/views.js         # 浏览量：KV 读改写自增（key = total）
+├─ src/views.js         # 浏览量：KV 读改写自增（key = total:v2；2026-11-30 从 total 换 key 重计，见 §5.13）
 ├─ src/netease.js       # 网易云：换 320 kbps 直链 + 透传 Range（dev 中间件 import 的就是这一份）
 ├─ src/steam.js         # Steam：GetPlayerSummaries + GetRecentlyPlayedGames，含隐私判空 + 5 分钟缓存
 ├─ wrangler.toml        # name = blog-api；KV 绑定 VIEWS；[vars] ALLOWED_IDS / STEAM_ID / STEAM_RECENT_COUNT
@@ -1124,6 +1124,14 @@ links:                                    # 可选：YAML 数组
   `cache: 'no-store'` + POST `keepalive` + `credentials: 'omit'`，**任何失败都返回 `null`**。
   ★★ **没配端点就一次请求都不发**（`hasViewsEndpoint === false`，实测 `endpointReqs: 0`）→ 数值显示 `—`，
   本地 dev 与未接 Worker 时**不会在控制台刷 404**；契约（含 CORS 要求）写在仓库根 `.env.example`。
+- ★★ **站长自己的访问不计入**（用户 m03589「能不能把我自己的访问从访问量里ban了」）：访问一次
+  `https://kuroki.top/?owner=1` 就为**这台浏览器**打上 `localStorage['kuroki:owner'] = '1'`，`countPageView()`
+  直接不发 POST（GET 读数照常，站长自己也要能看见数字）；`?owner=0` 取消。**不按 IP 排** —— 家宽/移动网络
+  出口 IP 会漂，CF 侧也分不清同一 CGNAT 后的真实访客；代价是换设备要再点一次、清站点数据会丢。
+  Worker 侧另有可选兜底：`[vars] OWNER_IPS = "1.2.3.4"`（逗号分隔、支持前缀匹配，命中 `cf-connecting-ip`
+  就只回数不 +1），默认不配。
+  ★ 同时把 KV 的 key 从 `total` 换成 **`total:v2`**，让被自家访问灌大的旧数从 0 重计（旧值还在 `total` 里，
+  把 `workers/api/src/views.js` 的 `KEY` 改回去即可回滚）。
 - `words` 是**构建期算好写进 meta 的**（`content-kit.ts` 的 `countWords(body)`：剥掉围栏 / 行内代码 / 图片 / 链接地址 /
   HTML 标签 / 标题与列表标记之后，数 CJK 字符 + 拉丁词，返回两者之和），`PostMeta.words` 一路带到 `src/posts.ts`。
   ★ 视图里**不要**自己去数正文 —— 列表页拿不到正文（正文是懒加载的 `loadPost`）。

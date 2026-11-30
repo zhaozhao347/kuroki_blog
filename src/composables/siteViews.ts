@@ -65,6 +65,40 @@ const TIMEOUT_MS = 12000
  *    读失败也不会显示错（只是把旧值留在那儿，下一次成功就覆盖）。 */
 const CACHE_KEY = 'kuroki:views'
 
+/* ★★ 站长自己的访问不计入（用户 m03589：站点长期只有自己和朋友在看，数字不真实）。
+ *
+ *   打开方式：访问一次 `https://kuroki.top/?owner=1` → 这台浏览器以后都不计数；
+ *             要取消就 `?owner=0`。
+ *
+ *   为什么记在浏览器而不是按 IP 排：家宽/移动网络的出口 IP 会漂，Worker 那边
+ *   按 IP 拦既拦不准、又可能误伤同 CGNAT 下的真实访客。代价是「换设备要再点一次」，
+ *   清掉站点数据也会丢 —— 重新点一次即可。
+ *
+ *   ★ 只跳过 POST（计数），GET（读数）照常 —— 站长自己也要能看见数字。 */
+const OWNER_KEY = 'kuroki:owner'
+
+/** 读一次 URL 上的 `?owner=1|0`，把标记写进 localStorage（模块加载时调用一次） */
+function syncOwnerFlag(): void {
+  try {
+    const flag = new URLSearchParams(window.location.search).get('owner')
+    if (flag === '1') localStorage.setItem(OWNER_KEY, '1')
+    else if (flag === '0') localStorage.removeItem(OWNER_KEY)
+  } catch {
+    /* 隐私模式拿不到 localStorage —— 当成非站长 */
+  }
+}
+
+syncOwnerFlag()
+
+/** 这台浏览器是不是站长？ */
+export function isOwner(): boolean {
+  try {
+    return localStorage.getItem(OWNER_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 function remember(views: number): void {
   try {
     localStorage.setItem(CACHE_KEY, String(views))
@@ -122,8 +156,10 @@ async function requestOne(endpoint: string, method: 'GET' | 'POST'): Promise<num
   }
 }
 
-/** 计一次浏览（整页加载调一次；返回新总数，失败返回 null） */
+/** 计一次浏览（整页加载调一次；返回新总数，失败返回 null）
+ *  ★ 站长模式（`?owner=1` 标记过）直接不发请求：自己的访问不进统计。 */
 export function countPageView(): Promise<number | null> {
+  if (isOwner()) return Promise.resolve(null)
   return request('POST')
 }
 
