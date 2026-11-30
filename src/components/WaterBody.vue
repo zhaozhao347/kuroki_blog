@@ -128,9 +128,9 @@ let simLoopStopped = false
 
 function stopSimLoop(): void {
   if (!simRef || simLoopStopped) return
+  simLoopStopped = true
   if (simRef.animationFrameID) cancelAnimationFrame(simRef.animationFrameID)
   simRef.animationFrameID = 0
-  simLoopStopped = true
 }
 
 function startSimLoop(): void {
@@ -302,6 +302,9 @@ onMounted(async () => {
     const FRAME_MS = 1000 / 60
     let lastRun = 0
     simRef.update = (): void => {
+      /* ★ 硬闸：停帧之后若还有一个迟到的 rAF 跑进来，绝不能让它继续排帧
+         （否则 cancel 与库内部「先排帧再绘制」的次序一变，循环就又活过来）。 */
+      if (simLoopStopped) return
       const now = performance.now()
       if (now - lastRun < FRAME_MS - 2) {
         if (simRef?.update) simRef.animationFrameID = requestAnimationFrame(simRef.update)
