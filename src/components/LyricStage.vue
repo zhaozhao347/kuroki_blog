@@ -312,7 +312,11 @@ function slotOf(i: number): Slot {
   margin: 0;
   width: max-content;
   max-width: min(46ch, 76vw);
-  font-size: clamp(1.3rem, 2.15vw, 2rem);
+  /* ★ 2026-12-02 用户「中心正在播放的歌词可以大一些」—— 字号只能**整层**调：
+   *   给 `[data-slot='now']` 单独加 font-size 会在换句那一瞬改成别的排版尺寸，
+   *   文字宽度当场跳一下（scale 过渡追不回来）。所以是把基准放大、把两侧的比例
+   *   等比例压小（0.594 → 0.50），两侧的字实际大小基本不变。 */
+  font-size: clamp(1.5rem, 2.55vw, 2.4rem);
   font-weight: 500;
   font-style: italic;
   /* 中文没有衬线斜体字形，浏览器会「合成倾斜」（把字整体斜切）—— 中文看起来是歪的，
@@ -336,10 +340,11 @@ function slotOf(i: number): Slot {
     color 0.9s ease;
 }
 
-/* 上下两句的缩放比。0.594 = 18.4px / 31px（1440 视口实测：`now` 30.96、两侧 18.43）。
-   ★ 窄屏另有一档（见末尾媒体查询）：19.5px 的正中对应 0.74 的两侧。 */
+/* 上下两句的缩放比。0.594 是 31px 基准时的 18.4px；基准抬到 ~37px 后改成 0.50，
+   两侧仍然≈18.4px（用户只要求中间那句变大，两侧观感不变）。
+   ★ 窄屏另有一档（见末尾媒体查询）。 */
 .lyric-stage {
-  --lyric-side: 0.594;
+  --lyric-side: 0.5;
 }
 
 /* ==================== 逐字（只有当前句） ==================== */
@@ -501,12 +506,13 @@ function slotOf(i: number): Slot {
      60vw 在 390 屏是 234px（文字盒 78~312），圆钮左沿 317 ⇒ 留 5px 余量。
      ★ 上下两句不再单独收窄：它们只是当前句的 0.74 倍，视觉宽度大约是 44vw。 */
   .lyric-stage {
-    --lyric-side: 0.74;
+    /* 窄屏基准也抬了（1.05–1.45rem → 1.2–1.7rem），两侧比例同步压到 0.63 */
+    --lyric-side: 0.63;
   }
 
   .lyric-line {
     max-width: min(46ch, 60vw);
-    font-size: clamp(1.05rem, 5vw, 1.45rem);
+    font-size: clamp(1.2rem, 5.8vw, 1.7rem);
   }
 
   .lyric-none {

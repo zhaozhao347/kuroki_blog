@@ -1297,6 +1297,10 @@ links:                                    # 可选：YAML 数组
 
 ★ 改分辨率**必须在 `start()` 之前**（库只在画布尺寸变化时重建 framebuffer，运行中改无效）；
 `shading` 是唯一能在运行时改的画质开关。
+★ **手机（≤767px）直接不创建**（2026-12-02，用户「移动端把水墨去掉，就当优化性能」）：
+`onMounted` 里 `matchMedia('(max-width: 767px)')` 命中就 `markWaterReady()` + return ——
+省掉整个 WebGL 上下文、着色器编译与全屏 pass；`.water-body` 的底色还在，水位线以下
+仍是那块深蓝，版面不变（只是触屏不再有搅水效果）。
 ★ 实测（1440×900，dev）：缓冲 1386×505 = **700k px**（原 1913×540 = 1.03M，−32%）；
 2560×1100 下 1694×413（原 2550×622 = 1.59M，−56%）。截图 `docs/reports/water-after.png`。
 
@@ -1489,7 +1493,10 @@ certificate…)"}`，那是**本机证书链问题**（本机 Node 自带 CA 包
 
 ★★ **三条布局铁律**（改槽位前必读）：
 1. **所有句子统一按「当前句」的字号排版** —— `font-size` 只写在 `.lyric-line` 上，
-   上下两句用 `scale: var(--lyric-side)`（桌面 `0.594` = 18.4/31，窄屏 `0.74`）缩下去。
+   上下两句用 `scale: var(--lyric-side)`（桌面 `0.5`、窄屏 `0.63`）缩下去。
+   ★ 2026-12-02 用户「中心正在播放的歌词可以大一些」⇒ 基准 `clamp(1.5rem, 2.55vw, 2.4rem)`
+   （1440 实测 36.7px，原 31px），两侧比例等比例压到 0.5 ⇒ 两侧仍是约 18.4px。
+   **不要**单给 `[data-slot='now']` 加 `font-size`：换句瞬间排版尺寸跳变，`scale` 过渡追不回来。
 2. `.lyric-line` 统一 `left: 0; top: 0` + `transform-origin: 0 0` ⇒ **缩放不动左上角**，
    于是每个槽位只要写「缩放后的左上角该在哪」，对齐算式不必跟着 `scale` 变，
    换槽位也不会因为 `transform-origin` 变化而跳一下。
@@ -1738,6 +1745,18 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
 ★ 加新路由 / 新集合：`collectPages` 补一段 + `src/seo.ts` 补 case；sitemap 由页面数组自动生成，不用手写。
 ★ `content/pages/about.md` **正文为空**，内容全在 frontmatter（name / tagline / links / cover）⇒
   about 的静态块靠 frontmatter 渲染，加新字段记得两处同步。
+★ **og:image 的取法**（2026-12-02）：文章有 `cover:` 用封面，没有就取**正文第一张图**
+  （`firstImageRef()` 正则取 `![](...)` 的文件名，再走 `resolveAssetUrl`），都没有才退回站点图标。
+  ★ **运行时不做这一层**（`getPostBody` 是异步的，head 早写完了）—— 分享卡片与爬虫读的是预渲染
+  HTML，够用；本地用 `dist/articles/<slug>/index.html` 验，别在浏览器里看运行时 head 就下结论。
+  ★ 三篇文章都没有 `cover:`，所以这一条是它们 og:image 从「站点图标」变成「正文首图」的唯一途径。
+★ **文章实体信号**（2026-12-02）：
+  - 预渲染与运行时都写 `article:section`（= `category`）与若干 `article:tag`；
+    运行时**写之前先清掉上一轮**的 section/tag（SPA 切页不会自动消失）。
+  - BlogPosting 补 `url` / `articleSection` / `image: [image]` / `isPartOf: Blog`；Person 补 `sameAs`。
+  - `<meta name="robots" content="index, follow, max-image-preview:large">`（Google 才会给大图缩略图）。
+  - `sitemap.xml` 带 `xmlns:image` 与 `<image:loc>`（有 `image` 的页面才写）；实测 3 篇文章 + about 头像共 4 条。
+  ★ 这几项都是「两处同口径」的一部分：改一个字段，`collectPages` 与 `applyRouteSeo` 一起改。
 
 ### 5.20 评论（/talk）：GitHub Issues 当评论区 + OAuth 登录（2026-11-29）
 
