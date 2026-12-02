@@ -47,6 +47,10 @@ interface SeoInput {
   image?: string
   /** 文章发布时间（YYYY-MM-DD），写 og:article:published_time */
   published?: string
+  /** 文章分类 → `article:section` */
+  section?: string
+  /** 文章标签 → 多条 `article:tag` */
+  tags?: string[]
   jsonLd?: Record<string, unknown> | Record<string, unknown>[]
   noindex?: boolean
 }
@@ -102,6 +106,7 @@ export function applySeo(input: SeoInput): void {
   setMeta('property', 'og:description', input.description)
   setMeta('property', 'og:url', url)
   setMeta('property', 'og:image', image)
+  setMeta('property', 'og:image:alt', input.title)
   setMeta('property', 'og:locale', 'zh_CN')
 
   setMeta('name', 'twitter:card', 'summary_large_image')
@@ -112,10 +117,26 @@ export function applySeo(input: SeoInput): void {
   if (input.published) setMeta('property', 'article:published_time', input.published)
   else document.head.querySelector('meta[property="article:published_time"]')?.remove()
 
+  /* 文章分类与标签：先清掉上一次路由留下的，再按需写 */
+  document.head.querySelector('meta[property="article:section"]')?.remove()
+  document.head.querySelectorAll('meta[property="article:tag"]').forEach((el) => el.remove())
+  if (input.section) setMeta('property', 'article:section', input.section)
+  for (const tag of input.tags ?? []) {
+    const el = document.createElement('meta')
+    el.setAttribute('property', 'article:tag')
+    el.setAttribute('content', tag)
+    document.head.appendChild(el)
+  }
+
   setJsonLd(input.jsonLd)
 }
 
-const PERSON = { '@type': 'Person', name: AUTHOR, url: SITE_URL + '/' }
+const PERSON = {
+  '@type': 'Person',
+  name: AUTHOR,
+  url: SITE_URL + '/',
+  sameAs: ['https://github.com/zhaozhao347'],
+}
 
 function breadcrumb(items: { name: string; route: string }[]) {
   return {
@@ -183,13 +204,16 @@ export function applyRouteSeo(to: RouteLocationNormalized): void {
     case 'article-detail': {
       const post = findPost(String(to.params.id ?? ''))
       if (!post) return applyNotFound(to)
+      const cover = coverOf(post)
       applySeo({
         title: `${post.title} · ${SITE_NAME}`,
         description: post.summary,
         route: `/articles/${post.slug}/`,
         type: 'article',
-        image: coverOf(post) || undefined,
+        image: cover || undefined,
         published: post.date,
+        section: post.category,
+        tags: post.tags,
         jsonLd: [
           {
             '@type': 'BlogPosting',
@@ -201,8 +225,12 @@ export function applyRouteSeo(to: RouteLocationNormalized): void {
             author: PERSON,
             publisher: PERSON,
             mainEntityOfPage: siteUrl(`/articles/${post.slug}/`),
+            url: siteUrl(`/articles/${post.slug}/`),
+            articleSection: post.category,
             keywords: post.tags?.join(', ') || post.category,
             wordCount: post.words,
+            ...(cover ? { image: [siteUrl(cover)] } : {}),
+            isPartOf: { '@type': 'Blog', name: SITE_NAME, url: SITE_URL + '/' },
           },
           breadcrumb([
             { name: '首页', route: '/' },

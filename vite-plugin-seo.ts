@@ -197,10 +197,20 @@ interface SeoPage {
   /** sitemap 的 lastmod */
   lastmod: string
   image?: string
+  /** 文章分类（写 `article:section` 与 JSON-LD 的 `articleSection`） */
+  section?: string
+  /** 文章标签（写 `article:tag`，一篇多条） */
+  tags?: string[]
 }
 
 function personNode(): Record<string, unknown> {
-  return { '@type': 'Person', name: AUTHOR, url: SITE_URL + '/' }
+  return {
+    '@type': 'Person',
+    name: AUTHOR,
+    url: SITE_URL + '/',
+    /* 实体消歧：告诉搜索引擎「这个 Kuroki」= 这几个账号 */
+    sameAs: ['https://github.com/zhaozhao347'],
+  }
 }
 
 function breadcrumb(items: { name: string; route: string }[], base: string) {
@@ -435,13 +445,22 @@ function collectPages(
   /* ---- 文章详情 ---- */
   for (const p of posts) {
     const m = p.meta
+    /* frontmatter 没写 cover 时，用**正文第一张图**当 og:image ——
+     * 这批文章都是图多的实拍/截图，之前没封面就一律退回站点图标，
+     * 分享出去是一块小 logo；（运行时那一层不做这个升级：正文是异步拉的，
+     * head 已经写过一轮；爬虫/分享卡片读的是这份预渲染 HTML，足够。） */
+    const image = m.cover
+      ? resolveAssetUrlImage(m.cover, files, base)
+      : (firstImageRef(p.body) && resolveAssetUrlImage(firstImageRef(p.body)!, files, base)) || DEFAULT_IMAGE
     list.push({
       route: `/articles/${m.slug}/`,
       title: `${m.title} · ${SITE_NAME}`,
       description: m.summary,
       type: 'article',
       lastmod: m.date,
-      image: m.cover ? resolveAssetUrlImage(m.cover, files, base) : undefined,
+      image,
+      section: m.category,
+      tags: m.tags,
       jsonLd: [
         {
           '@type': 'BlogPosting',
@@ -453,8 +472,12 @@ function collectPages(
           author: personNode(),
           publisher: personNode(),
           mainEntityOfPage: absUrl(base, `/articles/${m.slug}/`),
+          url: absUrl(base, `/articles/${m.slug}/`),
+          articleSection: m.category,
           keywords: m.tags?.join(', ') || m.category,
           wordCount: m.words,
+          image: [image],
+          isPartOf: { '@type': 'Blog', name: SITE_NAME, url: SITE_URL + '/' },
         },
         breadcrumb(
           [
@@ -524,6 +547,12 @@ function resolveAssetUrlImage(key: string, files: string[], base: string): strin
   return resolveAssetUrl(files, name, base) ?? undefined
 }
 
+/** markdown 正文里第一张图的文件名（`![alt](assets/xxx.avif)` → `xxx.avif`） */
+function firstImageRef(body: string): string | null {
+  const m = /!\[[^\]]*\]\(([^)\s]+)/.exec(body)
+  return m ? (m[1].split('/').pop() ?? null) : null
+}
+
 /* ==========================================================================
    HTML 注入
    ========================================================================== */
@@ -538,6 +567,8 @@ function injectPage(template: string, page: SeoPage, base: string, renderDate: s
 
   const tags = [
     `<meta name="description" content="${escapeHtml(page.description)}" />`,
+    /* 允许 Google 用大图缩略图展示（默认只有小图） */
+    `<meta name="robots" content="index, follow, max-image-preview:large" />`,
     `<link rel="canonical" href="${url}" />`,
     `<meta property="og:type" content="${page.type}" />`,
     `<meta property="og:site_name" content="${escapeHtml(SITE_NAME)}" />`,
@@ -545,6 +576,7 @@ function injectPage(template: string, page: SeoPage, base: string, renderDate: s
     `<meta property="og:description" content="${escapeHtml(page.description)}" />`,
     `<meta property="og:url" content="${url}" />`,
     `<meta property="og:image" content="${escapeHtml(image)}" />`,
+    `<meta property="og:image:alt" content="${escapeHtml(page.title)}" />`,
     `<meta property="og:locale" content="zh_CN" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtml(page.title)}" />`,
@@ -553,6 +585,12 @@ function injectPage(template: string, page: SeoPage, base: string, renderDate: s
     page.type === 'article'
       ? `<meta property="article:published_time" content="${escapeHtml(page.lastmod)}" />`
       : '',
+    page.type === 'article' && page.section
+      ? `<meta property="article:section" content="${escapeHtml(page.section)}" />`
+      : '',
+    ...(page.type === 'article' && page.tags
+      ? page.tags.map((t) => `<meta property="article:tag" content="${escapeHtml(t)}" />`)
+      : []),
     `<meta name="author" content="${escapeHtml(AUTHOR)}" />`,
     `<script type="application/ld+json" data-seo-jsonld>${jsonLd}</script>`,
     `<style data-seo-static>${STATIC_CSS}</style>`,
@@ -577,11 +615,15 @@ function injectPage(template: string, page: SeoPage, base: string, renderDate: s
    ========================================================================== */
 
 function renderSitemap(pages: SeoPage[], base: string): string {
-  const rows = pages.map(
-    (p) =>
-      `  <url>\n    <loc>${escapeHtml(absUrl(base, p.route))}</loc>\n    <lastmod>${p.lastmod}</lastmod>\n  </url>`,
-  )
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows.join('\n')}\n</urlset>\n`
+  const rows = pages.map((p) => {
+    const loc = escapeHtml(absUrl(base, p.route))
+    /* 图片 sitemap：让「图片搜索」能直接索引封面（没封面就不写这一块） */
+    const img = p.image
+      ? `\n    <image:image><image:loc>${escapeHtml(p.image)}</image:loc></image:image>`
+      : ''
+    return `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${p.lastmod}</lastmod>${img}\n  </url>`
+  })
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${rows.join('\n')}\n</urlset>\n`
 }
 
 function renderRobots(): string {
