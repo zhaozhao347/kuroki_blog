@@ -77,13 +77,19 @@ function setLink(rel: string, href: string) {
 
 function setJsonLd(data: SeoInput['jsonLd']) {
   const id = 'seo-jsonld'
-  const old = document.getElementById(id)
+  // 复用预渲染注入的那一个（带 data-seo-jsonld），否则每次进文章页都会多一份
+  // 结构相同的 <script type="application/ld+json">，head 越刷越长。
+  const old =
+    document.getElementById(id) ??
+    document.head.querySelector<HTMLScriptElement>('script[data-seo-jsonld]') ??
+    document.head.querySelector<HTMLScriptElement>('script[type="application/ld+json"]')
   if (!data) {
     old?.remove()
     return
   }
-  const script = (old as HTMLScriptElement | null) ?? document.createElement('script')
+  const script = old ?? document.createElement('script')
   script.id = id
+  script.setAttribute('data-seo-jsonld', '')
   script.setAttribute('type', 'application/ld+json')
   script.textContent = JSON.stringify(data)
   if (!old) document.head.appendChild(script)
