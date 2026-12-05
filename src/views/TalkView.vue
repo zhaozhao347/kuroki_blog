@@ -220,17 +220,8 @@ onBeforeUnmount(stopObserving)
     <p v-if="error" class="talk-note is-error" role="alert">{{ error }}</p>
     <p v-else-if="notice" class="talk-note" role="status">{{ notice }}</p>
 
-    <!-- ───────── 未登录：GitHub 登录卡 ───────── -->
-    <section v-if="!isLoggedIn" class="auth-card" aria-labelledby="auth-title">
-      <div class="auth-head">
-        <h2 id="auth-title" class="u-h3">用 GitHub 登录</h2>
-      </div>
-
-      <p class="auth-lead">
-        评论存在 GitHub Issues 里，所以要借用你的 GitHub 账号发言。授权后本站只拿到公开资料
-        （登录名、昵称、头像），不接触密码，也不会动你的仓库。
-      </p>
-
+    <!-- ───────── 未登录：只留 GitHub 登录按钮 ───────── -->
+    <section v-if="!isLoggedIn" class="auth-card" aria-label="登录">
       <p v-if="notConfigured" class="talk-note is-error" role="alert">
         评论服务还没配置好（缺 GitHub OAuth 凭据）。
       </p>
@@ -245,17 +236,6 @@ onBeforeUnmount(stopObserving)
           用 GitHub 登录
         </button>
       </div>
-
-      <p v-if="status?.mock" class="auth-note u-small u-muted">
-        本地开发模式：点击会直接以 <code>dev-human</code> 登录，不会跳转 GitHub。
-      </p>
-      <p v-else-if="status?.repo" class="auth-note u-small u-muted">
-        评论存放在
-        <a :href="`https://github.com/${status.repo}/issues/${status.issue}`" target="_blank" rel="noopener noreferrer">
-          {{ status.repo }} #{{ status.issue }}
-        </a>
-        ，也可以在 GitHub 上直接看。
-      </p>
     </section>
 
     <!-- ───────── 已登录：只留头像 + 名字（退出/主页链接挪到导航右上角的账号面板） ───────── -->
@@ -389,28 +369,13 @@ onBeforeUnmount(stopObserving)
   border-color: color-mix(in srgb, var(--text) 34%, transparent);
 }
 
-/* 登录卡 */
+/* 登录卡：现在只有一个按钮（文案已按要求删掉），卡片收成一条 */
 .auth-card {
   border: 1px solid var(--talk-edge);
   border-radius: 16px;
   background: var(--talk-card);
-  padding: clamp(1.1rem, 3vw, 1.75rem);
-  max-width: 34rem;
-}
-
-.auth-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.85rem;
-}
-
-.auth-lead {
-  margin: 0 0 1.15rem;
-  font-size: 0.97rem;
-  line-height: 1.75;
-  color: var(--muted);
+  padding: clamp(0.9rem, 2.4vw, 1.25rem);
+  max-width: 20rem;
 }
 
 .auth-actions {
@@ -418,15 +383,6 @@ onBeforeUnmount(stopObserving)
   align-items: center;
   gap: 1.1rem;
   flex-wrap: wrap;
-}
-
-.auth-note {
-  margin: 1rem 0 0;
-  line-height: 1.6;
-}
-
-.auth-note code {
-  color: var(--text);
 }
 
 .btn-strong {
