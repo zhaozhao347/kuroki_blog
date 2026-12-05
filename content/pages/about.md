@@ -2,7 +2,7 @@
 title: 设计是怎么工作，而不只是看上去如何
 date: 2026-10-07
 eyebrow: 关于
-summary: 这个站是什么、用什么写的、最近在折腾什么。
+summary: 记录日常与学习笔记，也放一些做过的小项目。
 cover: assets/avatar.avif
 name: 小火兰
 tagline: popipa~
@@ -17,3 +17,11 @@ links:
     href: mailto:huolandeshuyin@qq.com
     icon: mail
 ---
+
+## 兴趣使然
+
+你好！这是一个由有意思的想法构建的小站。
+
+主要记录日常和一些学习的笔记，也会在里面放上做的有趣小项目的链接。
+
+欢迎随时吐槽和交流！
