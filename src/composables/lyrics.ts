@@ -87,10 +87,27 @@ export function useLyrics() {
   }
 
   let off: (() => void) | null = null
+
+  /**
+   * ★★ 从后台切回来时补一次同步（2026-12-05，用户报「Firefox 切后台回来歌词不对」）。
+   *
+   *   后台标签页的 rAF 会被浏览器停掉（`player.ts` 的 `visibilitychange` 里也主动
+   *   `cancelAnimationFrame`），于是 `index` 停在上一次的值；回来那一刻若首帧还没跑，
+   *   画面上就还是「后台前那一句」。`onFrameTime()` 在**订阅时**会立即回调一次当前
+   *   `currentTime` —— 所以重新订阅一次就等于「立刻补一次 sync」，不用去碰 audio 元素。
+   */
+  function resync(): void {
+    if (typeof document === 'undefined' || document.hidden) return
+    off?.()
+    off = onFrameTime(sync)
+  }
+
   onMounted(() => {
     off = onFrameTime(sync)
+    document.addEventListener('visibilitychange', resync)
   })
   onBeforeUnmount(() => {
+    document.removeEventListener('visibilitychange', resync)
     off?.()
     off = null
   })
