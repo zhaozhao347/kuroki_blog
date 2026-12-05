@@ -53,6 +53,26 @@ export const hasSteamEndpoint = ENDPOINTS.length > 0
 /** 外部依赖，6s 拿不到就当没有（Steam 偶尔很慢，别让卡片一直等） */
 const TIMEOUT_MS = 6000
 
+/* ── 退避重试（用户 m04328「给 steam 请求做一个重试，最好不要显示加载失败，可以用指数退避」）──
+ * ★ 只重试**瞬时**失败（超时 / 跨域 / 非 JSON / upstream）；`private`、`no-key` 这类
+ *   配置问题重试多少次都一样，只会让卡片晚 5 秒才说出真相。
+ * ★ 每次重试都会把**所有候选端点**再走一遍，所以总耗时 ≈ 尝试数 ×（候选数 × 超时）。
+ *   3 次尝试 + 400/800ms 退避：正常情况首屏看不出来，最坏也就多等 1.2 秒。 */
+const RETRY_MAX = 3
+const RETRY_BASE_MS = 400
+const RETRY_MAX_DELAY_MS = 2000
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** 指数退避：400ms → 800ms → 1600ms（±20% 抖动，封顶 2s；抖动避免多标签同时重试） */
+function backoffDelay(attempt: number): number {
+  const base = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_MS * 2 ** attempt)
+  const jitter = 1 + (Math.random() * 0.4 - 0.2)
+  return Math.round(base * jitter)
+}
+
 /** 与 Worker 的 `CACHE_TTL_S` 对齐（5 分钟） */
 const CACHE_TTL_MS = 300_000
 
@@ -198,6 +218,45 @@ function recallLastGood(): SteamSnapshot | null {
 }
 
 /**
+ * 打一轮：按顺序试所有候选端点。
+ * 返回**非瞬时**快照就直接成功；全是瞬时失败时返回最后一个瞬时快照（交给外层退避重试）。
+ */
+async function fetchOnce(): Promise<SteamSnapshot | null> {
+  let lastTransient: SteamSnapshot | null = null
+
+  for (const endpoint of ENDPOINTS) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+    try {
+      const res = await fetch(endpoint, {
+        signal: ctrl.signal,
+        // 缓存由 Worker 负责，这里别叠 HTTP 缓存（否则 dev 下改了假数据刷不出来）
+        cache: 'no-store',
+        credentials: 'omit',
+      })
+      const data: unknown = await res.json().catch(() => null)
+      /* ★ 非 JSON（灰云时 `/api/steam` 拿到的是 404.html）⇒ 换下一个候选 */
+      if (!data || typeof data !== 'object') continue
+
+      const snap = parse(data)
+      if (!TRANSIENT.has(snap.error)) {
+        cache = { at: Date.now(), data: snap }
+        if (snap.profile || snap.recent.length) rememberLastGood(snap)
+        return snap
+      }
+      lastTransient = snap
+    } catch {
+      /* 超时 / 跨域失败 / 端点没起 —— 换下一个候选 */
+      continue
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return lastTransient
+}
+
+/**
  * 读一份 Steam 快照。
  * ★ 返回 `null` 只有一种情况：**没配端点**。端点配了但失败会返回带 `error` 的快照
  *   （卡片据此显示「私密」「取不到」等状态，而不是静默消失）。
@@ -209,37 +268,22 @@ export async function readSteam(force = false): Promise<SteamSnapshot | null> {
   if (!force && inflight) return inflight
 
   const run = (async (): Promise<SteamSnapshot> => {
-    for (const endpoint of ENDPOINTS) {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
-      try {
-        const res = await fetch(endpoint, {
-          signal: ctrl.signal,
-          // 缓存由 Worker 负责，这里别叠 HTTP 缓存（否则 dev 下改了假数据刷不出来）
-          cache: 'no-store',
-          credentials: 'omit',
-        })
-        const data: unknown = await res.json().catch(() => null)
-        /* ★ 非 JSON（灰云时 `/api/steam` 拿到的是 404.html）⇒ 换下一个候选 */
-        if (!data || typeof data !== 'object') continue
+    let lastTransient: SteamSnapshot | null = null
 
-        const snap = parse(data)
-        if (!TRANSIENT.has(snap.error)) {
-          cache = { at: Date.now(), data: snap }
-          if (snap.profile || snap.recent.length) rememberLastGood(snap)
-        }
-        return snap
-      } catch {
-        /* 超时 / 跨域失败 / 端点没起 —— 换下一个候选 */
-        continue
-      } finally {
-        clearTimeout(timer)
-      }
+    for (let attempt = 0; attempt < RETRY_MAX; attempt++) {
+      const snap = await fetchOnce()
+      /* 非瞬时结果（成功，或 private / no-key 这类配置问题）—— 立即收工 */
+      if (snap && !TRANSIENT.has(snap.error)) return snap
+      if (snap) lastTransient = snap
+      /* 还有下一次就退避一会儿；最后一次不必再等 */
+      if (attempt < RETRY_MAX - 1) await sleep(backoffDelay(attempt))
     }
 
-    /* 所有候选都拿不到 —— 用上一次成功的快照兜底（最多 24h 前） */
+    /* 重试完仍然失败 —— 用上一次成功的快照兜底（最多 24h 前），
+     * 这样访客看到的是「上次的数据」，而不是「加载失败了😫」。 */
     const stale = recallLastGood()
     if (stale) return stale
+    if (lastTransient) return lastTransient
     return { profile: null, recent: [], updatedAt: '', error: 'network', cached: false }
   })()
 
