@@ -796,7 +796,9 @@ export default function seoPlugin(): Plugin {
 
       let written = 0
       for (const page of pages) {
-        const rel = page.route === '/' ? '' : page.route.replace(/^\//, '')
+        // ★ route 里是**百分号编码**过的（`/tags/%E5%86%85%E7%BD%91/`），写盘前必须解码：
+        // 否则会建出名叫 `%E5%86%85...` 的目录，线上请求再编码一次 → 404（2026-12-05 踩过）。
+        const rel = page.route === '/' ? '' : decodeURIComponent(page.route).replace(/^\//, '')
         const dir = path.join(outDir, rel)
         fs.mkdirSync(dir, { recursive: true })
         fs.writeFileSync(path.join(dir, 'index.html'), injectPage(template, page, base, stamp), 'utf8')
