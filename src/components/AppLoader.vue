@@ -85,7 +85,7 @@ const FADE_DUR = 0.78 // 遮罩透明度缓降
  *   一旦超时 `flyToHeroB()` 会静默 return，B 就留在屏幕正中不动了，
  *   用户看到的就是「loader 的 B 和 hero 的 B 没对齐」。宁可多等一会儿，
  *   这本来就是「加载中」的画面，等 hero 到位再落地才是对的。 */
-const TARGET_WAIT_MS = 3200
+const TARGET_WAIT_MS = 1600
 
 /* ── 预热窗口（用户 m00846）──
  * 原话：「loading 动画也太卡了……你可以用一些延迟的手段，加入一小段时间的
@@ -103,7 +103,7 @@ const WARMUP_MAX_MS = 1600
 /* 整段编舞的硬上限。正常路径（首页、hero 到位）全程 ~2.2s；
    最坏（首页冷启动，hero 迟到）≈ 字体 0.8 + 打字 0.45 + 等 3.2 + 飞 0.72 + 淡 0.78 ≈ 6s，
    所以给 7s —— 超过它一定是「本不该发生的停滞」。 */
-const WATCHDOG_MS = 7000
+const WATCHDOG_MS = 3600
 /* ★ 已知**没有** hero 的 B 时（非首页）不再干等 TARGET_WAIT_MS：
    刷新在 /about、/articles/… 时那个元素根本不会出现，干等就是"没位移"。
    留 220ms 只为盖住"首页 hero 恰好在打字机打完前后挂载"的抖动。 */

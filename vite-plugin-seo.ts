@@ -206,11 +206,24 @@ interface SeoPage {
 function personNode(): Record<string, unknown> {
   return {
     '@type': 'Person',
+    /* 节点 id：让 BlogPosting 的 author / publisher 能引用同一实体，
+     * 而不是在同一张图里塞进三个重复的 Person 对象 */
+    '@id': `${SITE_URL}/#person`,
     name: AUTHOR,
     url: SITE_URL + '/',
     /* 实体消歧：告诉搜索引擎「这个 Kuroki」= 这几个账号 */
     sameAs: ['https://github.com/zhaozhao347'],
   }
+}
+
+/** 引用 `personNode()` 定义的实体（同一张 JSON-LD 图里） */
+const PERSON_REF = { '@id': `${SITE_URL}/#person` }
+
+/** 分享卡片：`public/og/<slug>.png`，由 `npm run og:generate` 生成 */
+function ogCardUrl(root: string, slug: string, base: string): string | undefined {
+  return fs.existsSync(path.join(root, 'public/og', `${slug}.png`))
+    ? absUrl(base, `/og/${slug}.png`)
+    : undefined
 }
 
 function breadcrumb(items: { name: string; route: string }[], base: string) {
@@ -342,6 +355,60 @@ function collectPages(
     ].join('\n'),
   })
 
+  /* ---- 标签落地页 ----
+   * 归档页的标签是**按钮**（多选筛选），对搜索引擎不可见；这里给每个标签一个实体 URL，
+   * 文章页的标签 chip 与归档页的「其它标签」都链过来，sitemap 里也全部列出。
+   * ★ 路由参数是 encodeURIComponent 过的，`sitePath` 只负责拼 base。 */
+  const tags = new Map<string, ParsedContent<any>[]>()
+  for (const p of posts) {
+    for (const t of p.meta.tags ?? []) {
+      const arr = tags.get(t) ?? []
+      arr.push(p)
+      tags.set(t, arr)
+    }
+  }
+  for (const [tag, items] of tags) {
+    const route = `/tags/${encodeURIComponent(tag)}/`
+    list.push({
+      route,
+      title: `#${tag} · ${SITE_NAME}`,
+      description: `「${tag}」标签下的 ${items.length} 篇文章，按时间倒序。`,
+      type: 'website',
+      lastmod: items[0]?.meta.date ?? newest,
+      jsonLd: [
+        { '@type': 'CollectionPage', name: `#${tag}`, url: absUrl(base, route), inLanguage: SITE_LANG },
+        {
+          '@type': 'ItemList',
+          itemListElement: items.map((p, i) => ({
+            '@type': 'ListItem',
+            position: i + 1,
+            url: absUrl(base, `/articles/${p.meta.slug}/`),
+            name: p.meta.title,
+          })),
+        },
+        breadcrumb(
+          [
+            { name: '首页', route: '/' },
+            { name: '归档', route: '/archive/' },
+            { name: `#${tag}`, route },
+          ],
+          base,
+        ),
+      ],
+      html: [
+        `<h1>#${escapeHtml(tag)}</h1>`,
+        `<p class="seo-meta">${items.length} 篇</p>`,
+        `<ul>`,
+        ...items.map(
+          (p) =>
+            `<li><a href="${sitePath(base, `/articles/${p.meta.slug}/`)}">${escapeHtml(p.meta.title)}</a> <span class="seo-meta">${escapeHtml(p.meta.date)}</span></li>`,
+        ),
+        `</ul>`,
+        `<p><a href="${sitePath(base, '/archive/')}">全部归档</a></p>`,
+      ].join('\n'),
+    })
+  }
+
   /* ---- 评论（Talk） ----
    * 这是站内唯一「内容由访问者产生」的页面：预渲染只能给标题、导语和登录提示。
    * ★ 把它放进 sitemap 是有意的 —— 它是可被索引的固定 URL；真实评论不进静态块
@@ -449,9 +516,14 @@ function collectPages(
      * 这批文章都是图多的实拍/截图，之前没封面就一律退回站点图标，
      * 分享出去是一块小 logo；（运行时那一层不做这个升级：正文是异步拉的，
      * head 已经写过一轮；爬虫/分享卡片读的是这份预渲染 HTML，足够。） */
-    const image = m.cover
-      ? resolveAssetUrlImage(m.cover, files, base)
-      : (firstImageRef(p.body) && resolveAssetUrlImage(firstImageRef(p.body)!, files, base)) || DEFAULT_IMAGE
+    /* 分享卡片优先：统一 1200×630，标题可读、不被裁成竖条；
+     * 没生成卡片时才退回封面 / 正文首图 */
+    const image =
+      ogCardUrl(root, m.slug, base) ??
+      (m.cover
+        ? resolveAssetUrlImage(m.cover, files, base)
+        : (firstImageRef(p.body) && resolveAssetUrlImage(firstImageRef(p.body)!, files, base)) ||
+          DEFAULT_IMAGE)
     list.push({
       route: `/articles/${m.slug}/`,
       title: `${m.title} · ${SITE_NAME}`,
@@ -470,7 +542,7 @@ function collectPages(
           dateModified: m.date,
           inLanguage: SITE_LANG,
           author: personNode(),
-          publisher: personNode(),
+          publisher: PERSON_REF,
           mainEntityOfPage: absUrl(base, `/articles/${m.slug}/`),
           url: absUrl(base, `/articles/${m.slug}/`),
           articleSection: m.category,
@@ -491,6 +563,14 @@ function collectPages(
       html: [
         `<h1>${escapeHtml(m.title)}</h1>`,
         `<p class="seo-meta">${escapeHtml(m.date)} · ${escapeHtml(m.category)} · ${m.words} 字</p>`,
+        (m.tags ?? []).length
+          ? `<p class="seo-meta">标签：${(m.tags ?? [])
+              .map(
+                (t) =>
+                  `<a href="${sitePath(base, `/tags/${encodeURIComponent(t)}/`)}">#${escapeHtml(t)}</a>`,
+              )
+              .join(' · ')}</p>`
+          : '',
         `<p class="seo-summary">${escapeHtml(m.summary)}</p>`,
         md.render(p.body),
         `<p class="seo-meta"><a href="${sitePath(base, '/articles/')}">← 回到文章列表</a></p>`,
@@ -638,13 +718,17 @@ function renderRobots(): string {
   ].join('\n')
 }
 
-function renderRss(posts: ParsedContent<any>[], base: string): string {
+function renderRss(posts: ParsedContent<any>[], base: string, files: string[]): string {
+  /* 全文 RSS：阅读器里能直接读完，不必点回站里。
+   * 用与预渲染同一个 markdown 实例 —— 图片 rule 已经会把相对路径换成打包后的 URL。 */
+  const md = createMarkdown(files, base)
   const items = posts
     .slice(0, 30)
     .map((p) => {
       const m = p.meta
       const link = absUrl(base, `/articles/${m.slug}/`)
       const date = new Date(`${m.date}T00:00:00+08:00`).toUTCString()
+      const html = md.render(p.body)
       return [
         '    <item>',
         `      <title>${escapeHtml(m.title)}</title>`,
@@ -653,6 +737,8 @@ function renderRss(posts: ParsedContent<any>[], base: string): string {
         `      <pubDate>${date}</pubDate>`,
         `      <category>${escapeHtml(m.category)}</category>`,
         `      <description>${escapeHtml(m.summary)}</description>`,
+        /* CDATA 里不能出现 `]]>`；markdown 正常渲染不会产生，保险起见切断 */
+        `      <content:encoded><![CDATA[${html.replace(/\]\]>/g, ']]&gt;')}]]></content:encoded>`,
         '    </item>',
       ].join('\n')
     })
@@ -663,7 +749,7 @@ function renderRss(posts: ParsedContent<any>[], base: string): string {
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/">',
     '  <channel>',
     `    <title>${escapeHtml(SITE_NAME)}</title>`,
     `    <link>${SITE_URL}/</link>`,
@@ -719,7 +805,7 @@ export default function seoPlugin(): Plugin {
 
       fs.writeFileSync(path.join(outDir, 'sitemap.xml'), renderSitemap(pages, base), 'utf8')
       fs.writeFileSync(path.join(outDir, 'robots.txt'), renderRobots(), 'utf8')
-      fs.writeFileSync(path.join(outDir, 'rss.xml'), renderRss(posts, base), 'utf8')
+      fs.writeFileSync(path.join(outDir, 'rss.xml'), renderRss(posts, base, files), 'utf8')
 
       console.log(
         `\n[seo] 预渲染 ${written} 个页面 · sitemap ${pages.length} 条 URL · rss ${posts.length} 篇`,

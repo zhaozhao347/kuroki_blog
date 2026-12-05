@@ -16,7 +16,7 @@
  *   而不是 `highlight.js` 全量包（5MB+，会把包体积撑爆）。
  *   这里只注册最常用的十几种语言。
  */
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/core'
 import DOMPurify from 'dompurify'
@@ -173,8 +173,45 @@ function scanBrokenImages(root: HTMLElement | null) {
   })
 }
 
+/* ★ 代码块复制按钮：在渲染后的 DOM 上挂，**不写进 markdown 产物** ——
+ *   ① 写进产物会被 DOMPurify 洗掉；② 会跟着 `content:encoded` 进 RSS。
+ *   文案切换用按钮自身 textContent，不引响应式状态（每块一个按钮，独立反馈）。 */
+function decorateCodeBlocks(root: HTMLElement | null) {
+  root?.querySelectorAll<HTMLElement>('.md-code').forEach((box) => {
+    if (box.querySelector('.md-copy')) return
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'md-copy'
+    btn.textContent = '复制'
+    btn.setAttribute('aria-label', '复制代码')
+    btn.addEventListener('click', () => {
+      const code = box.querySelector('code')?.textContent ?? ''
+      const done = (label: string) => {
+        btn.textContent = label
+        window.setTimeout(() => {
+          btn.textContent = '复制'
+        }, 1600)
+      }
+      if (!navigator.clipboard?.writeText) return done('不支持')
+      navigator.clipboard.writeText(code).then(
+        () => done('已复制'),
+        () => done('复制失败'),
+      )
+    })
+    box.appendChild(btn)
+  })
+}
+
 watch(rendered, () => {
-  void nextTick(() => scanBrokenImages(rootEl.value))
+  void nextTick(() => {
+    scanBrokenImages(rootEl.value)
+    decorateCodeBlocks(rootEl.value)
+  })
+})
+
+onMounted(() => {
+  scanBrokenImages(rootEl.value)
+  decorateCodeBlocks(rootEl.value)
 })
 defineExpose({ rootEl })
 </script>
@@ -421,7 +458,7 @@ defineExpose({ rootEl })
 .markdown-body :deep(.md-code-lang) {
   position: absolute;
   top: 0.6rem;
-  right: 0.85rem;
+  left: 0.85rem;
   font-family: var(--font-mono);
   font-size: 0.625rem;
   letter-spacing: 0.08em;
@@ -429,6 +466,35 @@ defineExpose({ rootEl })
   color: color-mix(in srgb, var(--text) 40%, transparent);
   pointer-events: none;
   user-select: none;
+}
+
+/* 代码块「复制」按钮：hover / 键盘聚焦才出现（平时不抢视觉）。
+   ★ 用 DOM 后处理挂上去（见 decorateCodeBlocks），不写进 markdown 产物 ——
+     那样会被 DOMPurify 洗掉、也会进 RSS 全文。 */
+.markdown-body :deep(.md-copy) {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.5rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: color-mix(in srgb, var(--text) 72%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.18s var(--ease), background-color 0.18s var(--ease);
+}
+
+.markdown-body :deep(.md-code:hover .md-copy),
+.markdown-body :deep(.md-copy:focus-visible) {
+  opacity: 1;
+}
+
+.markdown-body :deep(.md-copy:hover) {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
 }
 
 /* ---- 语法高亮配色（全部白/蓝系，不引入暖色） ----

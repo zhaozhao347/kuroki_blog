@@ -175,3 +175,40 @@ export function neighbors(slug: string): { prev?: PostMeta; next?: PostMeta } {
 export async function getPostBody(slug: string): Promise<string | null> {
   return loadPost(slug)
 }
+
+/** 某个标签下的文章（按列表顺序，新 → 旧） */
+export function postsByTag(tag: string): PostMeta[] {
+  return allPosts.filter((p) => p.tags.includes(tag))
+}
+
+/**
+ * 相关文章：按「共享标签数」打分，同分类额外 +1，分数相同按日期（新的在前）。
+ *
+ * ★ 只算标签和分类，不读正文 —— 它要在文章页渲染时**同步**出结果，
+ *   正文是异步懒加载的，等它会把首屏拖慢。
+ * ★ 永远排除自己。真实站点上只有 3 篇文章时不保证有交集，所以**凑不够就用最新文章补齐**：
+ *   空着一块反而更难看（标题叫「相关阅读」，最后一条是新的也行）。
+ */
+export function relatedPosts(slug: string, limit = 3): PostMeta[] {
+  const current = findPost(slug)
+  if (!current) return []
+  const scored = allPosts
+    .filter((p) => p.slug !== slug)
+    .map((p) => {
+      const shared = p.tags.filter((t) => current.tags.includes(t)).length
+      const sameCategory = p.category === current.category ? 1 : 0
+      return { post: p, score: shared * 2 + sameCategory }
+    })
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score || b.post.date.localeCompare(a.post.date))
+    .map((s) => s.post)
+
+  if (scored.length >= limit) return scored.slice(0, limit)
+  /* 补齐：按列表顺序（日期倒序）取还没入选的 */
+  for (const p of allPosts) {
+    if (scored.length >= limit) break
+    if (p.slug === slug || scored.some((s) => s.slug === p.slug)) continue
+    scored.push(p)
+  }
+  return scored.slice(0, limit)
+}

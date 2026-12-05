@@ -139,10 +139,16 @@ export function applySeo(input: SeoInput): void {
 
 const PERSON = {
   '@type': 'Person',
+  /* 与 vite-plugin-seo.ts 的 personNode() 用同一个节点 id：
+   * BlogPosting 的 author 引用它，publisher 只写 `@id` —— 不重复定义实体 */
+  '@id': `${SITE_URL}/#person`,
   name: AUTHOR,
   url: SITE_URL + '/',
   sameAs: ['https://github.com/zhaozhao347'],
 }
+
+/** 引用 PERSON（同一张 JSON-LD 图里） */
+const PERSON_REF = { '@id': `${SITE_URL}/#person` }
 
 function breadcrumb(items: { name: string; route: string }[]) {
   return {
@@ -216,7 +222,7 @@ export function applyRouteSeo(to: RouteLocationNormalized): void {
         description: post.summary,
         route: `/articles/${post.slug}/`,
         type: 'article',
-        image: cover || undefined,
+        image: cover || `/og/${post.slug}.png`,
         published: post.date,
         section: post.category,
         tags: post.tags,
@@ -229,13 +235,15 @@ export function applyRouteSeo(to: RouteLocationNormalized): void {
             dateModified: post.date,
             inLanguage: 'zh-CN',
             author: PERSON,
-            publisher: PERSON,
+            publisher: PERSON_REF,
             mainEntityOfPage: siteUrl(`/articles/${post.slug}/`),
             url: siteUrl(`/articles/${post.slug}/`),
             articleSection: post.category,
             keywords: post.tags?.join(', ') || post.category,
             wordCount: post.words,
-            ...(cover ? { image: [siteUrl(cover)] } : {}),
+            ...(cover
+              ? { image: [siteUrl(cover)] }
+              : { image: [siteUrl(`/og/${post.slug}.png`)] }),
             isPartOf: { '@type': 'Blog', name: SITE_NAME, url: SITE_URL + '/' },
           },
           breadcrumb([
@@ -255,6 +263,23 @@ export function applyRouteSeo(to: RouteLocationNormalized): void {
         route: '/archive/',
         jsonLd: [
           { '@type': 'CollectionPage', name: '归档', url: siteUrl('/archive/'), inLanguage: 'zh-CN' },
+        ],
+      })
+      return
+    }
+
+    /* 标签落地页：与 vite-plugin-seo.ts 的标签段同口径（标题就是 `#标签`） */
+    case 'tag': {
+      const raw = to.params.tag
+      const tag = decodeURIComponent(Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? ''))
+      const count = tag ? allPosts.filter((p) => p.tags.includes(tag)).length : 0
+      const route = `/tags/${encodeURIComponent(tag)}/`
+      applySeo({
+        title: `#${tag} · ${SITE_NAME}`,
+        description: `「${tag}」标签下的 ${count} 篇文章，按时间倒序。`,
+        route,
+        jsonLd: [
+          { '@type': 'CollectionPage', name: `#${tag}`, url: siteUrl(route), inLanguage: 'zh-CN' },
         ],
       })
       return

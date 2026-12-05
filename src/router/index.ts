@@ -33,6 +33,14 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/ArchiveView.vue'),
         meta: { title: '归档' },
       },
+      /* 标签落地页：归档页的标签是按钮（多选筛选），这里给每个标签一个**实体 URL**，
+       * 标题就是 `#标签`，sitemap 里也会列出来。见 vite-plugin-seo.ts 的同名段落。 */
+      {
+        path: 'tags/:tag',
+        name: 'tag',
+        component: () => import('@/views/TagView.vue'),
+        meta: { title: '标签' },
+      },
       /* 评论（/talk）：邮箱账号 + 评论。
        * ★ 数据走同源 `/api/*`（dev 由 `plugins/vite-plugin-api-proxy.ts` 转发到
        *   本地 Worker，线上由 `kuroki.top/api/*` 的 Worker route 接管）。
