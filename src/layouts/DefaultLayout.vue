@@ -270,6 +270,9 @@ watch(
 
 <template>
   <div class="page">
+    <!-- 跳过导航（键盘用户）：平时视觉隐藏，Tab 到手第一个聚焦时出现在左上角 -->
+    <a class="skip-link" href="#main">跳到正文</a>
+
     <!-- ==================== 导航 ==================== -->
     <!-- 原站：fixed 顶部，网格布局，logo 占 6 列，链接 7→-1 -->
     <nav ref="navEl" class="nav" :class="{ 'is-overlapping': isOverlapping }">
@@ -294,6 +297,7 @@ watch(
                 :to="item.to"
                 class="nav-link"
                 :class="{ 'is-current': activeNav === item.key }"
+                :aria-current="activeNav === item.key ? 'page' : undefined"
               >
                 <span class="nav-block u-h3"
                   ><span class="nav-mark nav-mark-open" aria-hidden="true"></span
@@ -340,7 +344,7 @@ watch(
       </div>
     </nav>
 
-    <main class="main">
+    <main id="main" class="main" tabindex="-1">
       <!-- ★★ 页面过渡放在 <main> **内部**，不能包整个布局。
 
            原因（用户报「切页时导航乱跳 + 白屏」，实测确认）：
@@ -470,9 +474,29 @@ watch(
   }
 }
 
+/* 跳过导航：只在键盘聚焦时出现（鼠标用户永远看不到） */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 70;
+  padding: 0.5rem 0.9rem;
+  border-radius: 4px;
+  background: var(--text);
+  color: var(--brand);
+  font-size: 0.875rem;
+  transform: translateY(-200%);
+  transition: transform 0.2s var(--ease);
+}
+
+/* 用 :focus 而不是 :focus-visible —— 这个链接唯一的用途就是键盘跳转，
+   程序化 Tab / 屏幕阅读器聚焦时也要露出来（focus-visible 在这些场景下不一定命中）。 */
+.skip-link:focus {
+  transform: translateY(0);
+}
+
 /* 原站 24 列网格，logo 跨 6 列 */
-.nav-contain {
-  position: relative;
+.nav-contain {  position: relative;
   display: grid;
   grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
   gap: var(--gutter);

@@ -212,7 +212,7 @@ onBeforeUnmount(stopObserving)
 <template>
   <div class="u-container talk">
     <header class="page-head">
-      <span v-if="total" class="u-h4 u-muted">共 {{ total }} 条</span>
+      <span v-if="total" class="u-h4 u-muted" aria-live="polite">共 {{ total }} 条</span>
       <h1 class="u-h1-cn" v-reveal>评论</h1>
     </header>
 

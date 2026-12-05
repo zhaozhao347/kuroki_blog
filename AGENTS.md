@@ -1209,7 +1209,7 @@ links:                                    # 可选：YAML 数组
 
 | 症状 | 根因 | 兜底 |
 | --- | --- | --- |
-| 卡死（遮罩盖死整站） | `nextFrame()`、飞行的 `requestAnimationFrame(step)`、`fade.finished` 全依赖 rAF；标签页隐藏 / 冻结时 rAF **完全停摆** ⇒ `await` 永不结算 ⇒ `show` 永远是 true | `WATCHDOG_MS = 7000`：`armWatchdog()` 用 **`setTimeout`**（不受 rAF 影响）到点无条件 `finish()`；另有 `visibilitychange` → `document.hidden` 时立刻 `finish()` |
+| 卡死（遮罩盖死整站） | `nextFrame()`、飞行的 `requestAnimationFrame(step)`、`fade.finished` 全依赖 rAF；标签页隐藏 / 冻结时 rAF **完全停摆** ⇒ `await` 永不结算 ⇒ `show` 永远是 true | `WATCHDOG_MS = 3600`：`armWatchdog()` 用 **`setTimeout`**（不受 rAF 影响）到点无条件 `finish()`；另有 `visibilitychange` → `document.hidden` 时立刻 `finish()` |
 | 没位移就进页面 | `.hero-initial` **只存在于首页**（`router/index.ts` 里 name `'home'`）；刷新在 `/about`、`/articles/*`、`/archive`、`/projects` 时 `waitForEl('.hero-initial', TARGET_WAIT_MS)` 必然超时 ⇒ `flyToHeroB()` 静默 `return noop` ⇒ 遮罩**静止**淡出 | ① `const waitMs = route.name === 'home' ? TARGET_WAIT_MS : NO_TARGET_WAIT_MS(220)`；② 拿不到目标（或目标量不出尺寸）→ **`localOutro()`**：给 `.loader-inner` 一段本地上浮淡出（`translateY(-16px) scale(0.94)` + 淡出），**任何页面都有位移** |
 
 ★ 三条设计约束（改这段前想清楚）：
@@ -1776,6 +1776,35 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
   - `<meta name="robots" content="index, follow, max-image-preview:large">`（Google 才会给大图缩略图）。
   - `sitemap.xml` 带 `xmlns:image` 与 `<image:loc>`（有 `image` 的页面才写）；实测 3 篇文章 + about 头像共 4 条。
   ★ 这几项都是「两处同口径」的一部分：改一个字段，`collectPages` 与 `applyRouteSeo` 一起改。
+
+★ **og:image 优先用生成的分享卡（2026-12-05）**：`public/og/<slug>.png` 存在就用它（1200×630，
+  蓝底 + 分类·日期 + 折行标题 + 站点名；`npm run og:generate` 生成，`.avif` 竖图不再被裁）。
+  优先级：**og 卡 > `cover:` > 正文首图 > 站点图标**。
+  ★ **加了文章要跑一次 `npm run og:generate`**，否则新文章没有卡片、退回封面/首图。
+  ★ 卡片是 `sharp` 直接栅格化 SVG（`scripts/og-cards.mjs`，sharp 只在 devDependency）；中文用系统字体栈。
+★ **标签落地页 `/tags/<tag>/`（2026-12-05）**：`collectPages` 汇总所有 `tags` 生成 `SeoPage`
+  （JSON-LD = CollectionPage + ItemList + BreadcrumbList），运行时 `src/seo.ts` 的 `case 'tag'` 同口径；
+  文章页标签 chip 与归档/列表页的标签都指向它（带尾斜杠、`encodeURIComponent`）。
+  ★ 只写 `collectPages` 不写 `applyRouteSeo` 会出现「爬虫 200、用户切过去没 title」。
+★ **RSS 全文（2026-12-05）**：item 里 `<description>` 仍是摘要，另加 `<content:encoded><![CDATA[<渲染后的正文>]]>`，
+  用的是同一个 `createMarkdown(files, base)`（图片已是打包后的绝对 URL）。`]]>` 要转义成 `]]&gt;`。
+★ **JSON-LD 的 Person 只定义一次**：`personNode()` 带 `'@id': SITE_URL + '/#person'`，
+  BlogPosting 的 `publisher` 用 `PERSON_REF`（只有 `{'@id'}`）指回去，别重复内联一份 Person。
+★ **IndexNow**：`npm run seo:indexnow`（`scripts/indexnow.mjs`）从 `public/<32hex>.txt` 取 key、
+  读 `dist/sitemap.xml`，先 HEAD 验 200 再 POST 到 `api.indexnow.org`（`--dry` 只打印）。
+  ★ 要在 **deploy 之后**跑，否则提交的是线上还不存在的 URL。
+★ **本轮新增的两个脚本 / 一处资源**（§2 目录树未逐行加，记在这里）：
+  `scripts/og-cards.mjs`（`npm run og:generate`，sharp 栅格化 SVG → `public/og/<slug>.png`）、
+  `scripts/indexnow.mjs`（`npm run seo:indexnow`）、`public/og/`（生成的分享卡）。
+★ **2026-12-05 的体验项**（与 SEO 同批，改动位置别找错）：
+  - 代码块「复制」按钮在 `MarkdownRenderer.vue` 的 `decorateCodeBlocks()` —— **渲染后 DOM 装饰**，
+    不进 markdown 产物、不影响 SSR/预渲染的正文；`.md-code-lang` 因此从左对齐（右上让给按钮）。
+  - skip-link 在 `DefaultLayout.vue`（`.skip-link` 用 `:focus` 而不是 `:focus-visible` ——
+    程序化聚焦也要露出来），`<main id="main" tabindex="-1">`。
+  - 导航当前页用 `aria-current="page"`（**只给语义、不改样式**，§6.8 的「当前页不加任何样式」仍然成立）。
+  - 文章标签 chip 指向 `/tags/<tag>/`；「相关文章」块会**去掉上下篇已出现的那两篇**，
+    不足 3 篇时整块隐藏（只有 3 篇文章时必然为空，这是设计不是 bug）。
+  - AppLoader 的 `TARGET_WAIT_MS` 3200 → 1600（`WATCHDOG_MS` 3600）：只压等待上限，编舞不动。
 
 ### 5.20 评论（/talk）：GitHub Issues 当评论区 + OAuth 登录（2026-11-29）
 

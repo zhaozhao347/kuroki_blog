@@ -26,7 +26,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { getLenis, prefersReducedMotion } from '@/composables/motion'
-import { findPost, getPostBody, neighbors } from '@/posts'
+import { findPost, getPostBody, neighbors, relatedPosts } from '@/posts'
 
 const props = defineProps<{ id: string }>()
 
@@ -42,6 +42,14 @@ const loading = ref(false)
 
 /** 上一篇（更新）/ 下一篇（更旧） */
 const near = computed(() => neighbors(props.id))
+
+/** 主题相近的文章（标签为主、同分类兜底），没有就整块不渲染。
+ *  ★ 去掉「上一篇 / 下一篇」已经出现过的那两篇 —— 否则只有 3 篇文章时，
+ *    相关阅读会和上下篇完全重复，看着像 bug。 */
+const related = computed(() => {
+  const seen = new Set([near.value.prev?.slug, near.value.next?.slug, props.id])
+  return relatedPosts(props.id, 3).filter((p) => !seen.has(p.slug))
+})
 
 /**
  * 加载正文。
@@ -232,14 +240,15 @@ onBeforeUnmount(() => {
           <time class="u-h4 u-muted" :datetime="meta.date">{{ meta.date }}</time>
         </div>
 
-        <!-- 标签：点一个回到列表页并**预选**它（/articles?tags=xxx）
-             ★ query 而不是 path：列表页读的就是 ?tags=，这样「点标签 → 看到同一批文章」
-               只需要一次导航，不用在两边各存一份筛选状态。 -->
+        <!-- 标签：直接进标签落地页（`/tags/<tag>/`）
+             ★ 2026-12-05 从 `/articles?tags=xxx` 改成实体路由：筛选页对搜索引擎
+               不可见，标签词也就没有可排名的入口；现在每篇文章都链向它，
+               sitemap 里也列出全部标签页。 -->
         <div v-if="meta.tags.length" class="tags">
           <RouterLink
             v-for="t in meta.tags"
             :key="t"
-            :to="{ path: '/articles', query: { tags: t } }"
+            :to="`/tags/${encodeURIComponent(t)}/`"
             class="tag u-h4"
           >
             <span class="tag-hash">#</span>{{ t }}
@@ -276,6 +285,20 @@ onBeforeUnmount(() => {
           <span class="u-h4 u-muted">下一篇</span>
           <span class="pager-title">{{ near.next.title }}</span>
         </RouterLink>
+      </nav>
+
+      <!-- 相关文章：按共享标签打分（`relatedPosts`，只读 frontmatter、同步出结果）
+           ★ 放在「上一篇/下一篇」之后 —— 那组是**顺序**导航，这组是**主题**导航。 -->
+      <nav v-if="related.length" class="related" aria-label="相关文章">
+        <h2 class="related-title u-h4 u-muted">相关文章</h2>
+        <ul class="related-list">
+          <li v-for="r in related" :key="r.slug">
+            <RouterLink :to="`/articles/${r.slug}/`" class="related-item">
+              <span class="related-name">{{ r.title }}</span>
+              <span class="related-meta u-small u-muted">{{ r.category }} · {{ r.date }}</span>
+            </RouterLink>
+          </li>
+        </ul>
       </nav>
 
       <div class="spacer"></div>
@@ -556,6 +579,50 @@ onBeforeUnmount(() => {
 
 .spacer {
   height: var(--section-small);
+}
+
+/* ---- 相关文章 ----
+   与 .pager 同宽，但用竖排列表：主题关系是「一组」而不是「前后」 */
+.related {
+  width: 100%;
+  max-width: var(--reading-w);
+  margin-inline: auto;
+  margin-top: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.related-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.related-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--line);
+  transition: opacity 0.3s var(--ease);
+}
+
+.related-item:hover {
+  opacity: 0.55;
+}
+
+.related-name {
+  font-size: var(--fs-h3);
+  line-height: var(--lh-h3-cn);
+}
+
+.related-meta {
+  white-space: nowrap;
 }
 
 .foot {
