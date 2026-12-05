@@ -600,7 +600,10 @@ defineExpose({ rootEl })
   max-width: 100%;
   height: auto;
   margin-top: var(--space-5);
-  border-radius: 4px;
+  margin-bottom: var(--space-5);
+  border-radius: 6px;
+  /* 1px 细边：截图/浅色图落在深蓝底上时边缘不会“化掉” */
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
 }
 
 /* ---- 键盘按键 ---- */
