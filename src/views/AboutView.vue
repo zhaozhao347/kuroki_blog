@@ -143,15 +143,9 @@ function isMailLink(href: string): boolean {
       <!-- ── 中：和文章详情页同一张「纸」（列宽与位置都一致） ── -->
       <main class="about-main">
         <article class="panel glass-panel">
-          <header class="about-head">
-            <p v-if="page.eyebrow" class="eyebrow u-h4 u-muted">{{ page.eyebrow }}</p>
-            <h1 class="title u-h1-cn" v-reveal>{{ page.title }}</h1>
-            <p v-if="page.summary" class="lead u-main u-muted" v-reveal="120">
-              {{ page.summary }}
-            </p>
-          </header>
-
-          <hr class="rule" />
+          <!-- 页头那块（关于 / 大标题 / 摘要）按要求去掉；h1 保留但视觉隐藏，
+               否则关于页就没有一级标题了（SEO 与读屏都要） -->
+          <h1 class="sr-only">{{ page.title }}</h1>
 
           <div class="body">
             <p v-if="loading" class="state u-muted">正在加载正文…</p>
@@ -429,31 +423,11 @@ function isMailLink(href: string): boolean {
   margin-inline: auto;
 }
 
-.about-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding-bottom: var(--space-6);
-}
-
-.title {
-  max-width: 20ch;
-  text-wrap: balance;
-}
-
-.lead {
-  max-width: 52ch;
-  text-wrap: pretty;
-}
-
-.rule {
-  height: 1px;
-  border: 0;
-  background-color: var(--line);
-}
+/* 页头（关于 / 大标题 / 摘要）已按要求去掉，这里只保留正文容器。 */
 
 .body {
-  padding-top: var(--space-6);
+  /* 页头没了，正文直接接面板内边距；留一点顶部呼吸即可，别再叠一层 --space-6 */
+  padding-top: var(--space-2);
   /* 正文要能选中复制 */
   user-select: text;
 }
@@ -604,10 +578,6 @@ function isMailLink(href: string): boolean {
      0.35rem 间隙 ⇒ 126.4px，一行放得下。 */
   .profile-links {
     gap: 0.35rem;
-  }
-
-  .title {
-    max-width: none;
   }
 }
 </style>

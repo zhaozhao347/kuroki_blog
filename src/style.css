@@ -614,6 +614,20 @@ button {
   color: var(--muted);
 }
 
+/* 视觉隐藏、但仍给读屏与爬虫：关于页去掉页头后，h1 只剩这一处。
+   ★ 别用 display: none / visibility: hidden —— 那会把标题从无障碍树里也删掉。 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ==========================================================================
    布局
    ========================================================================== */
