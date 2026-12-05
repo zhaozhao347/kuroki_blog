@@ -1619,6 +1619,18 @@ blog大字有些模糊」就是这类放大的观感）；≤1 是缩小，任�
 ★ 这首歌还特别容易撞上「歌词消失」：上一首播完 `ended` → 自动 `load(index + 1)` 接管，
 用户根本没点它。
 
+★★ **纯音乐：建一行真实文案，别留空**（2026-12-05，用户 m04119「Firefox 切后台回来歌词变成暂无歌词」）。
+`anime-openings-be-like` 是网易云标了 `pureMusic` 的纯音乐（原歌词只有「作曲 : Allan Miguel Recto」
+与「纯音乐，请欣赏」两行），之前按「不建文件」处理 ⇒ 自动播到它时歌词层掉进「暂无歌词」兜底，
+而用户以为「切后台把歌词弄丢了」（真相是后台期间上一首播完、自动切到了这首）。
+现在 `src/lyrics/anime-openings-be-like.lrc` 里就是那两行真实文案 —— **纯音乐也该有文件**，
+只是内容写「纯音乐，请欣赏」，别写空时间轴。判据：`lyricLoader(slug)` 有文件 ⇒ 层显示真歌词。
+
+★ **切回前台要补一次同步**：后台标签页 rAF 会被浏览器停掉（`player.ts` 的 `visibilitychange` 也主动
+`cancelAnimationFrame`），`index` 停在旧值。`src/composables/lyrics.ts` 的 `resync()` 在
+`visibilitychange` 且 `!document.hidden` 时**重新订阅** `onFrameTime(sync)` —— 它订阅时会立即回调一次
+当前 `currentTime`，等于「回来那一刻立刻补算一次」，视觉上不会先停在后台前那一句。
+
 ★ 页面加载顺序：`useLyrics()` 的 `watch(() => current.value?.slug, …, { immediate: true })` 在挂载时就发第一次加载，
 `onFrameTime()` 在 `onMounted` 挂上 —— 两者都在首帧之后，所以首屏那一瞬间歌词层可能是空的，
 播放真正开始时不会漏句（实测 22s / 68s / 26s 三个点位三句都在位）。
