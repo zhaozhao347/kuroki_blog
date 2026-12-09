@@ -938,36 +938,28 @@ code {
  *    文章正文逐字浮动会降低可读性，正文/导航/页脚一律保持静止。
  *    `[data-float]` 这个属性挂在 hero 元素上（不是 html），所以下面这些规则
  *    在页面其它地方永远匹配不到。
- * ★★ 性能约定：每帧只有 3 个变量在变（--float-t / --float-beat / --float-k，
- *    都写在 hero 元素上属于它自己），**逐字的三角函数交给 CSS 自己算**。
- *    反过来（每帧给每个字写内联 transform）在几百个字时直接掉帧。
- * ★ 只动 translate / rotate / scale 三个独立属性（不碰 transform），
- *   这样组件自己的 transform 动画（歌词进出场、NEXT 位移）互不打架。
+ * ★★ 每帧的位移由 **JS 写内联 `transform`**（`floatText.ts` 的 `applyGlyphTransform`），
+ *    这里只留不随帧变的静态部分。历史：2026-12-09 之前是把 `--float-t` /
+ *    `--float-beat` / `--float-k` 写到字元素上，让 CSS 的 `sin()`/`calc()` 去算
+ *    `translate` / `rotate` / `scale` 三个**独立属性**。那条路径有两宗罪：
+ *    ① 每 40ms 让 8 个字的 calc 链重算样式；
+ *    ② 用户 m00846 报的「播放时 blog / next 浮动会出现水平裂痕、字块后面露白」——
+ *       独立属性的逐帧更新会让字形**反复局部重栅格化**，和下方每帧重绘的
+ *       `.sound-line-canvas`（米色波线）叠加时，字上会横切出一条 1~2px 的缝，
+ *       露出 canvas 的波线。实测（3× 放大截图对比）：同样逐帧写，
+ *       写 `transform` 完全干净，写 `translate`/`rotate`/`scale` 就一定有缝。
+ *       ⇒ **别改回独立属性**，也别把 transform 挪回 CSS 变量。
+ * ★ 转轴偏下：像字浮在水里、下半截浸着，而不是绕正中转。
  */
 
 /* ★ 只给 hero 的 `.fchar-el` 上浮水（2026-11-30）：歌词的 `.fchar` 也匹配过这条规则，
    每个字都在算 sin()/color-mix() 的 calc —— 播放中 4s 内 `RecalcStyleDuration` 1.13s。
    歌词现在只保留进出场（见 LyricStage 顶部注释）。 */
 [data-float='on'] .fchar-el {
-  /* 本字自己的行波相位：静态部分由 `--float-b` 预先算好（glyphVars 写入），
-     这里只剩「减掉时间」这一步 —— 少一层 var 相乘，实测重算便宜近一半 */
-  --_ft-phase: calc(var(--float-b, 0) - var(--float-t, 0) * 1.55);
   display: inline-block;
-  /* 转轴偏下：像字浮在水里、下半截浸着，而不是绕正中转 */
   transform-origin: 50% 72%;
-  /* 浮动：px 固定量，与字号无关（大标题与正文的起伏幅度才一致） */
-  translate: 0 calc(sin(var(--_ft-phase)) * 2.4px * var(--float-k, 0));
-  /* 微角度：固定偏角（每个字不同） + 随波轻摆 */
-  rotate: calc(
-    var(--float-r, 0deg) + sin(calc(var(--_ft-phase) * 0.72 + 1.1)) * 0.85deg * var(--float-k, 0)
-  );
-  /* 节奏律动：--float-beat 是真实鼓点包络（0..1），乘各自的幅度 --float-a。
-     ★★ 这里是**减法**，不是加法（2026-10-19，用户「在 firefox 里 blog 大字有些模糊」）：
-     Firefox 对带 transform 的元素是「先按 1× 栅格化、再按 transform 缩放位图」，
-     一旦出现放大就是位图被拉大 —— 边缘发虚。所以 --float-s 只从 1 往下取，
-     律动也往下缩，`scale` 恒 ≤ 1：整条链路永远不做上采样。
-     观感不变（鼓点上字跟着「沉」一下，与浮起是同一个动势）。 */
-  scale: calc(var(--float-s, 1) - var(--float-beat, 0) * var(--float-a, 0));
+  /* 逐帧只改 transform：提升成合成层，字形不需要每帧重新栅格化 */
+  will-change: transform;
 }
 
 /* 英文单词外壳：让断行只发生在词与词之间（逐字拆开后否则会在词中间断行） */
@@ -979,8 +971,7 @@ code {
 /* 兜底：中途打开「减少动态效果」时整体压平（正常情况下 floatText.ts 根本不会启动） */
 @media (prefers-reduced-motion: reduce) {
   [data-float='on'] .fchar-el {
-    translate: none;
-    rotate: none;
-    scale: none;
+    transform: none;
+    will-change: auto;
   }
 }
