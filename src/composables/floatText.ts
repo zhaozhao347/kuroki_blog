@@ -20,14 +20,16 @@
  *
  * ── 怎么做到「跟着节奏」──
  *   节拍信号来自 `composables/beat.ts`（频谱能量 + 谱通量双包络，与 SoundLine 同源）。
- *   每帧只写三个变量：
- *     `--float-t`    连续时间（秒）→ 波浪相位
- *     `--float-beat` 0..1 的鼓点包络 → 决定这一下「涨多大」
- *     `--float-k`    0..1 的强度开关 → 播放淡入、暂停淡出
- *   每个字自己的 `--float-i`（序号）/`--float-r`（基础角）/`--float-s`（基础缩放）/
- *   `--float-a`（律动幅度）/`--float-j`（相位抖动）在拆分时一次性写死。
- *   ★ 于是每帧只有 3 次样式写入，逐字的三角函数交给 CSS 自己算（`sin()` / `calc()`，
- *     Chromium 111+ / Safari 15.4+）；逐字逐帧写内联样式做不到 60fps。
+ *   每 40ms 给每个字算一句 `transform`（translate + rotate + scale）写进内联样式：
+ *     时间 `clock`（秒）→ 波浪相位；`beat`（0..1 鼓点包络）→ 这一下「沉」多少；
+ *     `intensity`（0..1）→ 播放淡入、暂停淡出。
+ *   每个字自己的基础角 / 基础缩放 / 律动幅度 / 相位在拆分时算好，存在
+ *   `glyphData`（WeakMap）里，逐帧只做三角函数与字符串拼接。
+ *   ★★ 必须写 `transform`，**不能**写 `translate` / `rotate` / `scale` 三个独立属性、
+ *     也不能写自定义属性让 CSS 的 calc 去算 —— 那条路径会让字形每帧局部重栅格化，
+ *     和下方每帧重绘的 `.sound-line-canvas` 叠在一起时，字上会横切出一条 1~2px 的缝
+ *     （用户 m00846 报的「blog / next 浮动出现裂痕、字块后面露白」）。见
+ *     `applyGlyphTransform()` 的注释与 `style.css` 的「文字浮水」段。
  *
  * ── 为什么必须保留「原始文本节点」而不是用完重建 ──
  *   拆分时把原 Text 节点**摘下来留在内存里**（不销毁），恢复时原样插回去。
@@ -174,16 +176,38 @@ function glyphIdentity(i: number, big: boolean): GlyphIdentity {
 /**
  * 给一个字写「身份」：序号 + 基础角 + 基础缩放 + 律动幅度 + 相位抖动。
  *
- * ★ 这几个值只写一次（拆分时），之后每帧变的是**共享的** `--float-t` / `--float-beat`。
+ * ★ 这几个值只写一次（拆分时）；每帧变的是共享的时间 / 鼓点 / 强度，
+ *   由 `applyGlyphTransform()` 组合成一句 `transform` 写进去。
+ * ★ 同时存一份到 `glyphData`：逐帧算 `transform` 时要用到它们，
+ *   从 `style.getPropertyValue('--float-r')` 反解析字符串太脏也太慢。
  */
 function tagGlyph(el: HTMLElement, i: number, big: boolean): void {
   const g = glyphIdentity(i, big)
+  /* 行波相位的静态半边（与 glyphVars 同口径：i*0.42 + jitter*π）。
+     ★ 领养的 hero 字历史上 `--float-b` 是缺省 0（CSS 里 `var(--float-b, 0)`），
+       所以这里保持 0，观感与改动前逐像素一致。 */
+  const b = 0
+  glyphData.set(el, { b, rot: g.rot, scale: g.scale, pulse: g.pulse })
   el.style.setProperty('--float-i', String(i))
   el.style.setProperty('--float-r', `${g.rot.toFixed(2)}deg`)
   el.style.setProperty('--float-s', g.scale.toFixed(4))
   el.style.setProperty('--float-a', g.pulse.toFixed(4))
   el.style.setProperty('--float-j', g.jitter.toFixed(3))
 }
+
+/** 逐帧算 `transform` 需要的身份数值（见 tagGlyph） */
+interface GlyphParams {
+  /** 相位静态半边 */
+  b: number
+  /** 基础偏角（度） */
+  rot: number
+  /** 基础缩放（≤ 1） */
+  scale: number
+  /** 鼓点律动幅度（只往下缩） */
+  pulse: number
+}
+
+const glyphData = new WeakMap<HTMLElement, GlyphParams>()
 
 /**
  * 同一套身份变量，但是**给 Vue 自己渲染的逐字元素**用（歌词层，见 §5.17/§5.18）。
@@ -210,6 +234,8 @@ export function glyphVars(i: number, big = false): Record<string, string> {
 
 function untagGlyph(el: HTMLElement): void {
   el.classList.remove(GLYPH, ADOPTED)
+  el.style.removeProperty('transform')
+  glyphData.delete(el)
   for (const name of ['--float-i', '--float-r', '--float-s', '--float-a', '--float-j']) {
     el.style.removeProperty(name)
   }
@@ -336,6 +362,10 @@ function splitText(text: Text, state: SplitState): void {
  * （用户 m00846 报的「字体后面会有白缝」）。把 filter 清掉，缝立刻消失。
  *
  * 只清 `none` / `blur(0px)` 这类无效果的，正在做入场模糊的元素不动它。
+ *
+ * ★ 入场留下的内联 `transform: translateY(0px) scaleY(1)` 现在**不用清了**：
+ *   2026-12-09 起逐帧的 `transform` 由 `applyGlyphTransform()` 整句覆写，
+ *   入场残留会被第一帧盖掉，`untagGlyph()` 收摊时又会把它删掉。
  */
 function clearNoopFilter(el: HTMLElement): void {
   const f = getComputedStyle(el).filter
@@ -352,6 +382,14 @@ function adoptLetters(scope: HTMLElement, state: SplitState): void {
     const big = el.tagName.toLowerCase() === 'svg'
     tagGlyph(el, state.glyphs++, big)
     adopted.push({ el })
+  }
+
+  /* ★ motion 的内联提交可能晚于此刻（实测可晚 1s 以上，见 HomeView 里
+     clearIntroFilters 的注释），所以再补清两次。清除是幂等的，元素被移除也安全。 */
+  for (const ms of [900, 2200]) {
+    setTimeout(() => {
+      for (const el of list) clearNoopFilter(el)
+    }, ms)
   }
 }
 
@@ -448,29 +486,55 @@ function ensureLoop(): void {
 }
 
 /**
- * ★★ 变量按 60Hz 写，不是每帧写（2026-10-19，用户「可以优化一下帧数吗」）。
- *
- *   在 200Hz 屏上实测：写 `--float-*` 会让目标元素（8 个 hero 字 + `.lyric-stage`
- *   及其 28 个逐字 span）每秒重算样式 267 次，光 `RecalcStyleDuration` 就 **443ms/s**
- *   （每次 1.2~1.7ms），是播放态最大的主线程开销。
- *   而文字摆动的可见频率只有 ~1.6Hz（`sin(--float-t * 1.55)`），
- *   120ms 内位移不到 1px —— 60Hz 与 200Hz 的差别肉眼不可见。
- *   ⇒ 写入节流到 16ms 一档，重算次数按屏幕刷新率比例下降（200Hz 时降到 1/3.3）。
- *
- * ★ 2026-11-30 再降到 33ms（30Hz）：波形肉眼可见的摆动只有 ~1.6Hz，33ms 内位移 <0.5px。
- *   换目标元素之后重算本来已经小了一个数量级，这一档再砍掉一半 —— 合起来把
- *   `UpdateLayoutTree` 从 212ms/s 压到 ~20ms/s。
- */
-/**
  * 写入间隔（ms）。
  *
  * ★★ 2026-11-30 从 33ms 提到 **40ms**（25Hz）。试过 90ms + CSS transition 让合成器插值，
  *   在这台 200Hz 机器上反而更贵（`RecalcStyleDuration` 0.63 → 0.94s / 4s）——
  *   过渡会把每帧都变成「动画采样 + 重算」。所以维持小步快跑：40ms、无 transition。
  *   文字的可见摆动只有 ~1.6Hz，40ms 内位移不到 0.5px。
+ * ★ 2026-12-09 起每档写的是 `transform`（不是自定义属性），8 个字的字符串拼接
+ *   成本可以忽略；这一档保留是为了「高刷屏上别做无意义的重复写」。
  */
 const WRITE_MS = 40
 let nextWrite = 0
+
+/**
+ * ★★ 把一个字的「浮水姿态」算成一句 `transform` 写进去（2026-12-09）。
+ *
+ * 为什么不用 CSS 的 `translate` / `rotate` / `scale` 三个独立属性、也不写
+ * 自定义属性让 CSS 自己算 —— 用户 m00846 报的「播放时 blog / next 浮动会出现
+ * 水平裂痕、字块后面露出白色」就是那条路径引起的。
+ *
+ * ★★ 还有一条硬约束：**每帧变的只能是 translate 与 rotate，不能有 scale**。
+ *   即使写成 `transform`，只要 `scale()` 每帧都在变，Chromium 就会为了清晰度
+ *   把字形**重新栅格化**；而下方 `.sound-line-canvas` 每帧都在重绘（米色波线），
+ *   两者叠在一起时，字的栅格中间会被切出一条 1~2px 的缝，露出下面那条米色波线
+ *   —— 看起来就是字块被劈开、后面透白。
+ *   实测（8 帧拼图 `docs/reports/sheet-*.png`，同一台机器同一时刻）：
+ *     · `data-float` 静止 / 只 translate+rotate → 8 帧全干净；
+ *     · 逐帧带变化的 `scale()`（独立属性或 transform 里都一样）→ 多帧出现缝。
+ *   ⇒ 基础缩放 `g.scale` 是**常量**（只跟字序号有关，写进去也不变），
+ *     鼓点的「沉一下」改用 `translateY` 实现（见下面 `sink`），不再动 scale。
+ *
+ * 几何与改动前的 CSS 逐项对齐（顺序 translate → rotate → scale，与独立属性的
+ * 应用顺序一致）：
+ *   translateY = sin(phase) * 2.4px * k  +  鼓点 * 律动幅度 * 90   ← 「沉」
+ *   rotate     = 基础角 + sin(phase*0.72 + 1.1) * 0.85deg * k
+ *   scale      = 基础缩放（常量，永不上采样）
+ * 其中 phase = b - clock * 1.55（与 style.css 里原来的 `--_ft-phase` 同式）。
+ */
+function applyGlyphTransform(el: HTMLElement, clock: number, beat: number, k: number): void {
+  const g = glyphData.get(el)
+  if (!g) return
+  const phase = g.b - clock * 1.55
+  /* 鼓点的「沉」：原来靠 scale 往下缩，现在改成往下位移。
+     系数 90 让最明显的字（pulse≈0.062）在鼓点上沉约 5.6px，与原先 6% 缩放的观感接近。 */
+  const sink = beat * g.pulse * 90 * k
+  const dy = Math.sin(phase) * 2.4 * k + sink
+  const rot = g.rot + Math.sin(phase * 0.72 + 1.1) * 0.85 * k
+  el.style.transform =
+    `translate(0, ${dy.toFixed(2)}px) rotate(${rot.toFixed(3)}deg) scale(${g.scale.toFixed(4)})`
+}
 
 function frame(now: number): void {
   raf = 0
@@ -486,17 +550,9 @@ function frame(now: number): void {
 
   const beat = enabled ? readBeat(dt) : 0
 
-  /* 每帧只写 3 个值，但写进 targets() 那几处小目标（见上面的注释），且节流到 60Hz */
   if (now >= nextWrite) {
     nextWrite = now + WRITE_MS
-    const t = clock.toFixed(3)
-    const b = beat.toFixed(4)
-    const k = intensity.toFixed(4)
-    for (const el of targets()) {
-      el.style.setProperty('--float-t', t)
-      el.style.setProperty('--float-beat', b)
-      el.style.setProperty('--float-k', k)
-    }
+    for (const el of targets()) applyGlyphTransform(el, clock, beat, intensity)
   }
 
   if (!enabled && intensity === 0) {
@@ -508,12 +564,8 @@ function frame(now: number): void {
 
 /** 淡出结束：把 DOM 还原成普通文本，收工 */
 function teardown(): void {
-  /* 先把当前这批目标归零（下一帧就没有元素带值了），再还原 DOM */
-  for (const el of targets()) {
-    el.style.setProperty('--float-t', '0')
-    el.style.setProperty('--float-beat', '0')
-    el.style.setProperty('--float-k', '0')
-  }
+  /* 先把当前这批字形归位（下一帧就没有元素带 transform 了），再还原 DOM */
+  for (const el of targets()) el.style.removeProperty('transform')
   restore()
   host?.removeAttribute('data-float')
   lastNow = 0

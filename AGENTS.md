@@ -1687,36 +1687,43 @@ player.ts  getAnalyser()   ──→ composables/beat.ts  readBeat(dt) → 0~1 �
   - 拆法：英文词包一层 `.fword`（`white-space: nowrap`，防止词中间断行）再逐字 `.fchar`；
     CJK / 标点逐字；**超长 token（>24 字，如 170 字的裸链接）逐字且可断行**，避免撑出横向滚动条。
   - 已有逐字元素的（`[data-letter]`：hero 的 `log` 的 `<i>`、NEXT 的 `<span>`、B 的 `<svg>`）**只"领养"不重拆**。
-  - 每帧只往 `.hero` 写 **3 个属性**：`--float-t`（相位）、`--float-beat`、`--float-k`（0→1 的强度缓动）；
-    每个字的相位/角度/幅度是拆的时候就写死的 `--float-i-r-s-a-j`（确定性哈希，不用随机数）。
+  - 每 40ms 给每个字形算一句 **`transform`**（`translate` + `rotate` + **常量** `scale`）写进内联样式
+    （`applyGlyphTransform()`）；每个字的基础角 / 基础缩放 / 律动幅度 / 相位在拆分时算好存进
+    `glyphData`（WeakMap，确定性哈希，不用随机数）。
   - 强度进出都用 `1 - exp(-dt/τ)`（进 90ms、出 380ms），**出时长一点**才不会"啪"一下停住。
 
-**CSS（`src/style.css` 的浮水段）**
+**CSS（`src/style.css` 的浮水段，2026-12-09 大改）**
 
 ```css
-.fchar, .fchar-el {
+[data-float='on'] .fchar-el {
   display: inline-block;
   transform-origin: 50% 72%;
-  /* --_ft-phase 用 CSS 三角函数算，浏览器逐字求值；JS 只改 --float-t 一个变量 */
-  translate: 0 calc(sin(var(--_ft-phase)) * 2.4px * var(--float-k, 0));
-  rotate: calc(var(--float-r, 0deg) + sin(...) * 0.85deg * var(--float-k, 0));
-  scale: calc(var(--float-s, 1) - var(--float-beat, 0) * var(--float-a, 0));
+  will-change: transform;   /* 逐帧只改 transform，提升成合成层 */
 }
 ```
 
-- ★★ **默认值必须写成 `var(--float-k, 0)`，绝不能在 `.fchar` 上声明同名变量** —— 那会盖掉从 `.hero` 继承下来的值。
-- ★ 用 `translate` / `rotate` / `scale` 三个**独立属性**，不动 `transform`（入场动画还在用 `transform`，会打架）。
+- ★★ **必须逐帧写 `transform`，不要写 `translate` / `rotate` / `scale` 三个独立属性、
+  也不要写自定义属性让 CSS 的 `sin()/calc()` 去算**（2026-12-09，用户 m00846）。
+  那条路径会让字形每帧**局部重栅格化**，与下方每帧重绘的 `.sound-line-canvas`（米色波线）
+  叠加时，字上会横切出一条 **1~2px 的水平缝**，露出波线里的米色 —— 用户看到的
+  「blog / next 浮动时出现裂痕、字块后面露出白色」。
+- ★★ **每帧变的只能是 `translate` 与 `rotate`，`scale()` 必须是常量**。哪怕写成 `transform`，
+  只要 `scale()` 每帧都在变，Chromium 就会为清晰度重新栅格化字形，缝照样出现。
+  鼓点的「沉一下」改用 `translateY`（`beat × 脉幅 × 90`，最明显的字约 5.6px），
+  观感与原来的 6% 缩放接近。
+- ★ 判断方法：**8 帧拼图**（`sharp` 把连续 8 张裁剪图竖排，见 `docs/reports/sheet-*.png`）。
+  单帧截图会骗人 —— 缝是逐帧概率出现的，只看一张常常"看起来好了"。
 - ★ `transform-origin: 50% 72%`：字形视觉中心略低于盒中心（西文字母没有下伸），以盒中心转会看起来"绕着字的上半截转"。
-- ★★ **`scale` 写的是减法（`− beat × 脉幅`），且 `--float-s` 上限就是 1**（2026-10-19，用户 m02813
-  「在 fierfox 里感觉 blog 大字有些模糊」）：加法会让字在鼓点上**放大**，位图被拉大就发虚；
-  现在基准 ≤1、脉冲只往小走，任何时刻都不放大。
+- ★★ **缩放只往下**（2026-10-19，用户 m02813「在 fierfox 里感觉 blog 大字有些模糊」）：
+  加法会让字在鼓点上**放大**，位图被拉大就发虚；现在基准 ≤1，任何时刻都不上采样。
 - 幅度（用户要求"不能太夸张"）：角度 ±1.7deg（大字形 ±0.9）、基准大小 `1 − 3.5%`（大字形 `1 − 1.6%`）、
-  节拍脉冲 3.4%（大字形 1.2%）、漂浮位移 ±2.4px。
+  节拍脉冲 3.4%（大字形 1.2%，等于不缩）、漂浮位移 ±2.4px。
 
-★★ **白缝（用户 m00846「字体后面会有白缝」）**：入场动画给 `.hero-log <i>` 和 NEXT 的 `<span>` 留了内联
-`filter: blur(0px)`。这种"看起来等于没写"的滤镜会让元素**单独栅格化**，之后再 translate/rotate/scale，
+★★ **竖直白缝（用户 m00846「字体后面会有白缝」）**：入场动画给 `.hero-log <i>` 和 NEXT 的 `<span>` 留了内联
+`filter: blur(0px)`。这种"看起来等于没写"的滤镜会让元素**单独栅格化**，之后再动 transform，
 字边缘会拖出 **1–2px 的竖直白缝**。修法：领养前 `clearNoopFilter()` —— 只在 `computed filter` 是
 `none` 或 `blur(0px)` 时 `removeProperty('filter')`（正在做模糊动画的元素不动）。
+★ 入场残留的内联 `transform: translateY(0px)` 现在不用清了：逐帧的 `transform` 会整句覆写它。
 ★ 判断"缝"要看 3x 放大的裁剪图；`deviceScaleFactor: 1` 下 1px 的缝会被重采样糊掉，看起来像"抗锯齿"。
 
 **排除项**：`[data-no-float]` 祖先属性。目前挂在 `MusicBar.vue`（用户明确"除了 bar"）与 `LyricStage.vue`
