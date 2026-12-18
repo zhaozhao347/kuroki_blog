@@ -8,6 +8,7 @@
  *     · 虚拟模块：`virtual:posts`（索引）+ `virtual:posts-map`（正文懒加载）
  *     · 必填字段：title / date / category / summary
  *     · 额外字段：category（主分类，**只作展示**）
+ *     · 文章不支持 cover：frontmatter 写 cover 会在内容体检/CI 构建时被拒绝
  *
  * ── 为什么用 Vite 插件而不是 import.meta.glob ──
  *     · 构建期解析 + **校验**，写错直接让 `npm run build` 失败 → CI 拦住
@@ -21,7 +22,6 @@
  *   category: 随笔          # 必填（主分类，单值）
  *   tags: [CSS, 设计系统]    # 可选，多标签（YAML 数组：≤8 个、每个 ≤24 字）
  *   summary: 摘要           # 必填（列表页卡片的摘要）
- *   cover: pic.png         # 可选，封面图
  *   ---
  *
  *   slug = 文件名去掉 `YYYY-MM-DD-` 前缀（`2026-09-19-hello.md` → `hello`）。
@@ -78,6 +78,8 @@ export const POSTS: CollectionSpec<PostMeta> = {
   listName: 'posts',
   loaderName: 'loadPost',
   required: ['title', 'date', 'category', 'summary'],
+  /* 文章明确不设封面字段；封面图请作为正文图片使用。 */
+  cover: false,
 
   buildMeta(data, ctx) {
     return {

@@ -4,7 +4,6 @@ date: 2026-12-18
 category: 折腾
 tags: [Astra, 深度相机, OpenNI, OpenCV, 人脸检测]
 summary: 记录用 35 元淘来的奥比中光 Astra 深度相机：绕开 OpenCV 与新版 SDK，改用 OpenNI2 取帧，并接入 YuNet 人脸检测与卡尔曼跟踪。
-cover: 8af36f8d8dc05126f6ddc4d57e41cd82-20261206172234-cm8uhsh.jpg
 ---
 
 ![8af36f8d8dc05126f6ddc4d57e41cd82](assets/8af36f8d8dc05126f6ddc4d57e41cd82-20261206172234-cm8uhsh.jpg)

@@ -19,7 +19,8 @@
  *   virtual:<name>-map  懒加载：slug → 那一篇的正文（去掉 frontmatter、图片换成真实 URL）
  *
  * ── frontmatter 约定（所有集合共有）──
- *   title / date(YYYY-MM-DD) / summary 必填；tags / cover 可选。
+ *   title / date(YYYY-MM-DD) / summary 必填；tags / cover 是否可用由集合声明。
+ *   集合写 `false` 时表示明确关闭该字段，frontmatter 出现就报错（文章已关闭 cover）。
  *   各集合额外的字段由自己的 `buildMeta()` 校验。
  *
  *   ★ `_` / `.` 开头的文件不是内容（模板 `_TEMPLATE.md`、编辑器临时文件）：
@@ -144,6 +145,13 @@ export interface CollectionSpec<M extends BaseMeta> {
    *   项目就是这一档（用户 m13371：项目不需要标签和分类）。
    */
   tags?: boolean
+  /**
+   * 这个集合要不要 `cover`（默认 true）。
+   *
+   * ★ 写 `false`：frontmatter 里出现 cover 会被明确拒绝。
+   *   文章体系就是这一档：文章不加封面，封面只用于正文配图。
+   */
+  cover?: boolean
   /** 由 frontmatter 产出 meta；校验不通过**直接抛异常** */
   buildMeta(data: Record<string, unknown>, ctx: MetaContext): M
   /** 索引模块额外导出的源码行（如分类 / 标签统计） */
@@ -162,6 +170,8 @@ interface SpecInfo {
   assetDir: string
   /** 集合是否支持 `tags`（默认 true；false = 写了就报错，见 `CollectionSpec.tags`） */
   tags?: boolean
+  /** 集合是否支持 `cover`（默认 true；false = 写了就报错，见 `CollectionSpec.cover`） */
+  cover?: boolean
 }
 
 /** `checkCollection()` 的返回结构（给 `scripts/check-content.mjs` 用） */
@@ -493,11 +503,19 @@ function parseContent<M extends BaseMeta>(
 
   const slug = slugOf(name)
 
+  /* ---- 封面：声明 cover:false 的集合不允许写封面 ---- */
+  if (spec.cover === false && data.cover !== undefined && data.cover !== null) {
+    throw new Error(
+      `${tag} ${name} 不支持 cover —— ${spec.label}不加封面。\n` +
+        `        请把 frontmatter 里的 cover 那一行删掉（写在这里也不会显示）。`,
+    )
+  }
+
   /* ---- 封面图：解析成 glob key，解析不到直接报错 ----
      ★ 报错而不是静默留空：列表页某张卡片突然变白图，
        作者根本不知道是自己写错了名字还是系统坏了。 */
   let coverKey = ''
-  if (data.cover) {
+  if (spec.cover !== false && data.cover) {
     const ref = String(data.cover)
     const key = resolveAsset(ref, assets, spec.assetDir)
     if (!key) {
