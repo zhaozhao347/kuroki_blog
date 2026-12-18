@@ -10,13 +10,13 @@
  *
  * ── 加一个项目要做什么 ──
  *   在 `content/projects/` 里新建 `YYYY-MM-DD-slug.md`，顶部写 frontmatter
- *   （title / date / summary，可选 cover），下面写正文。
+ *   （title / date / summary，可选 cover / link），下面写正文。
  *   列表、详情、上下篇都会自动跟着变。
  *   ★ `_` 开头的文件（如 `_TEMPLATE.md`）不是项目，不会被收录。
  *
  * ── 项目只有四样东西（用户 m13371）──
  *   年份（由 date 派生）/ 大标题 / 小标题 / 图片 —— **没有** category、tags、
- *   role、link。卡片与详情页都只渲染这四样，别的地方也别再引入。
+ *   role。`link` 可选：有值时项目卡直接打开独立 HTML 演示，没有时进入详情页。
  *
  * ── 历史 ──
  *   2026-10-07 之前这里是一份手写的 TS 数组（`src/projects.ts` 里直接列对象、
@@ -40,6 +40,8 @@ export interface ProjectMeta {
   summary: string
   /** 封面图（构建期解析出的 glob key，空串表示没写） */
   cover: string
+  /** 可选：独立 HTML 演示或外部页面；有值时项目卡直接打开该地址 */
+  link?: string
 }
 
 /** 门面补上派生字段后给视图用的类型 */
