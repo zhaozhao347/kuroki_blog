@@ -95,6 +95,19 @@ function absUrl(base: string, route: string): string {
   return SITE_URL + sitePath(base, route)
 }
 
+/** 项目卡链接：有 link 时直接指向独立 HTML / 外部页，否则走项目详情页。 */
+function projectTarget(link: string | undefined, slug: string): string {
+  return link || `/projects/${slug}/`
+}
+function projectHref(base: string, link: string | undefined, slug: string): string {
+  const target = projectTarget(link, slug)
+  return /^https?:\/\//i.test(target) ? target : sitePath(base, target)
+}
+function projectAbsHref(base: string, link: string | undefined, slug: string): string {
+  const target = projectTarget(link, slug)
+  return /^https?:\/\//i.test(target) ? target : absUrl(base, target)
+}
+
 function today(): string {
   const d = new Date()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -489,7 +502,7 @@ function collectPages(
         itemListElement: projects.map((p, i) => ({
           '@type': 'ListItem',
           position: i + 1,
-          url: absUrl(base, `/projects/${p.meta.slug}/`),
+          url: projectAbsHref(base, p.meta.link, p.meta.slug),
           name: p.meta.title,
         })),
       },
@@ -501,7 +514,7 @@ function collectPages(
           projects
             .map(
               (p) =>
-                `<li><a href="${sitePath(base, `/projects/${p.meta.slug}/`)}">${escapeHtml(p.meta.title)}</a> <span class="seo-meta">${escapeHtml(p.meta.date.slice(0, 4))}</span><br /><span class="seo-summary">${escapeHtml(p.meta.summary)}</span></li>`,
+                `<li><a href="${projectHref(base, p.meta.link, p.meta.slug)}">${escapeHtml(p.meta.title)}</a> <span class="seo-meta">${escapeHtml(p.meta.date.slice(0, 4))}</span><br /><span class="seo-summary">${escapeHtml(p.meta.summary)}</span></li>`,
             )
             .join('') +
           `</ul>`

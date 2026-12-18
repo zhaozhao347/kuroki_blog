@@ -6,10 +6,9 @@
  *   `@/projects`（门面层）→ 构建期扫描 `content/projects/*.md` 生成的
  *   `virtual:projects`。丢一个 md 进目录，这里就多一张卡（见 AGENTS.md §5.12）。
  *
- * ── 整张卡是一个 RouterLink ──
- *   「点进去跟文章一样」：卡片是入口，详情页才是内容。
- *   ★ 所以卡片上**不能**再嵌外链按钮（`<a>` 套 `<a>` 是无效 HTML，
- *     而且点击会被内层吞掉）—— `link` 渲染在**详情页**上。
+ * ── 整张卡是一个入口 ──
+ *   没有 `link` 的项目走 RouterLink 进入站内详情页；带 `link` 的独立 HTML
+ *   演示直接用普通 `<a>` 打开，避免被 Vue Router 在客户端拦截。
  *
  * ── 为什么没有毛玻璃面板 ──
  *   面板是「单篇内容」的纸（文章详情页）：给一段长文一个边界。
@@ -45,7 +44,14 @@ const count = computed(() => projects.length)
 
     <ul v-if="count" class="grid">
       <li v-for="(p, i) in projects" :key="p.slug" v-reveal="i * 60" class="card">
-        <RouterLink :to="`/projects/${p.slug}`" class="card-link">
+        <!-- 有 link 的项目直接打开独立 HTML/外部页面；没有 link 仍进入站内详情。 -->
+        <a
+          v-if="p.link"
+          :href="p.link"
+          class="card-link"
+          target="_blank"
+          rel="noopener"
+        >
           <!-- ★ 没写 cover 就不渲染媒体框（见 @/projects 的 Project.image）。
                不写 v-if 会生成 `<img src="">`，浏览器会对当前页再发一次请求。 -->
           <span v-if="p.image" class="card-media">
@@ -58,6 +64,16 @@ const count = computed(() => projects.length)
 
             <!-- 卡片上只有「图片 / 大标题 / 小标题 / 年份」四样（用户 m13371：
                  项目不要标签和分类）—— 别再加标签排、角色行、分类徽标。 -->
+            <span class="card-year u-h4 u-muted">{{ p.year }}</span>
+          </span>
+        </a>
+        <RouterLink v-else :to="`/projects/${p.slug}`" class="card-link">
+          <span v-if="p.image" class="card-media">
+            <img v-img-fallback :src="p.image" :alt="p.title" loading="lazy" />
+          </span>
+          <span class="card-body">
+            <span class="card-title">{{ p.title }}</span>
+            <span v-if="p.summary" class="card-summary u-small u-muted">{{ p.summary }}</span>
             <span class="card-year u-h4 u-muted">{{ p.year }}</span>
           </span>
         </RouterLink>
