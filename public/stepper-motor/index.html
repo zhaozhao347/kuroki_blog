@@ -5145,71 +5145,6 @@ if(motion){
     return [point[0] * c + point[2] * s, point[1], -point[0] * s + point[2] * c];
   }
 
-  function axisPoint(axis, cx, cy, cz, u, v, n) {
-    if (axis === 'x') return [cx + n, cy + u, cz + v];
-    if (axis === 'y') return [cx + u, cy + n, cz + v];
-    return [cx + u, cy + v, cz + n];
-  }
-  function offsetAxis(axis, cx, cy, cz, distance) {
-    if (axis === 'x') return [cx + distance, cy, cz];
-    if (axis === 'y') return [cx, cy + distance, cz];
-    return [cx, cy, cz + distance];
-  }
-  function axisDisc(axis, cx, cy, cz, u, v, radius, n, tint) {
-    const center = axisPoint(axis, cx, cy, cz, u, v, n);
-    for (let i = 0; i < 10; i++) {
-      const a0 = i * Math.PI * 2 / 10;
-      const a1 = (i + 1) * Math.PI * 2 / 10;
-      pushTri(
-        center,
-        axisPoint(axis, cx, cy, cz, u + radius * Math.cos(a0), v + radius * Math.sin(a0), n),
-        axisPoint(axis, cx, cy, cz, u + radius * Math.cos(a1), v + radius * Math.sin(a1), n),
-        tint
-      );
-    }
-  }
-  function squareFlange(axis, cx, cy, cz, size, thickness, dir, tint) {
-    const half = size / 2;
-    const cut = size * 0.12;
-    const outline = [
-      [-half + cut, -half], [half - cut, -half],
-      [half, -half + cut], [half, half - cut],
-      [half - cut, half], [-half + cut, half],
-      [-half, half - cut], [-half, -half + cut]
-    ];
-    const n0 = -thickness / 2, n1 = thickness / 2;
-    for (let i = 0; i < outline.length; i++) {
-      const p = outline[i], q = outline[(i + 1) % outline.length];
-      const p0 = axisPoint(axis, cx, cy, cz, p[0], p[1], n0);
-      const p1 = axisPoint(axis, cx, cy, cz, q[0], q[1], n0);
-      const q0 = axisPoint(axis, cx, cy, cz, p[0], p[1], n1);
-      const q1 = axisPoint(axis, cx, cy, cz, q[0], q[1], n1);
-      quad(p0, q0, q1, p1, tint);
-      pushTri(axisPoint(axis, cx, cy, cz, 0, 0, n0), p0, p1, tint);
-      pushTri(axisPoint(axis, cx, cy, cz, 0, 0, n1), q0, q1, tint);
-    }
-    const holeU = half * 0.66, holeV = half * 0.66;
-    const holeR = size * 0.065;
-    const face = dir * (thickness / 2 + 0.004);
-    for (const u of [-holeU, holeU]) {
-      for (const v of [-holeV, holeV]) {
-        axisDisc(axis, cx, cy, cz, u, v, holeR, face, C.ink);
-      }
-    }
-  }
-  function flangeMotor(axis, cx, cy, cz, size, bodyLength, dir) {
-    const thickness = size * 0.16;
-    squareFlange(axis, cx, cy, cz, size, thickness, dir, C.frameLight);
-    const [bx, by, bz] = offsetAxis(axis, cx, cy, cz, -dir * (thickness / 2 + bodyLength / 2));
-    cylinder(axis, bx, by, bz, size * 0.27, bodyLength, 16, C.dark);
-    const [ax, ay, az] = offsetAxis(axis, cx, cy, cz, -dir * (thickness / 2 + size * 0.075));
-    cylinder(axis, ax, ay, az, size * 0.292, size * 0.065, 16, C.accent);
-    const [ox, oy, oz] = offsetAxis(axis, cx, cy, cz, dir * (thickness / 2 + size * 0.035));
-    cylinder(axis, ox, oy, oz, size * 0.19, size * 0.07, 16, C.frame);
-    const [sx, sy, sz] = offsetAxis(axis, cx, cy, cz, dir * (thickness / 2 + size * 0.07 + size * 0.13));
-    cylinder(axis, sx, sy, sz, size * 0.075, size * 0.26, 12, C.steel);
-  }
-
   /* ---------- 机械臂：三个固定工位循环取放 ---------- */
   function buildRobot(time) {
     const cycle = (time % 12) / 12;
@@ -5245,8 +5180,9 @@ if(motion){
       cylinder('y', x, .11, z, .055, .025, 16, i === activeStation ? C.accentLight : C.frameLight);
     }
 
-    // Base joint: a square-flange stepper motor stands in for the rotary base.
-    flangeMotor('y', 0, .50, 0, .82, .44, 1);
+    cylinder('y', 0, .24, 0, .38, .48, 32, C.ink);
+    cylinder('y', 0, .54, 0, .29, .16, 26, C.frameLight);
+    cylinder('y', 0, .64, 0, .20, .08, 24, C.accent);
 
     const shoulderY = .74;
     const wristR = 1.56;
@@ -5265,10 +5201,9 @@ if(motion){
     beam(shoulder, elbow, .145, C.ink);
     beam(elbow, wrist, .115, C.ink);
     beam(wrist, gripper, .078, C.dark);
-    // Joint actuators: square-flange stepper motors instead of plain cubes.
-    flangeMotor('z', shoulder[0], shoulder[1], shoulder[2] + .08, .31, .21, 1);
-    flangeMotor('z', elbow[0], elbow[1], elbow[2] + .07, .27, .19, 1);
-    flangeMotor('z', wrist[0], wrist[1], wrist[2] + .06, .22, .17, 1);
+    box(shoulder[0], shoulder[1], shoulder[2], .22, .22, .22, C.dark);
+    box(elbow[0], elbow[1], elbow[2], .20, .20, .20, C.accent);
+    box(wrist[0], wrist[1], wrist[2], .17, .17, .17, C.accentLight);
     box(gripper[0], gripper[1], gripper[2], .21, .11, .21, C.accent);
     box(work[0], work[1], work[2], .15, .15, .15, C.accentLight);
     // A slim highlight strip along the upper link reads as a mechanical rib.
@@ -5347,10 +5282,8 @@ if(motion){
     for (const z of [-1.13, 1.13]) {
       box(0, 1.40, z, 3.44, .09, .09, C.frame);
     }
-    // X-axis drive motor at the rail end and a stepper motor on the moving bridge.
-    flangeMotor('x', 1.72, 1.40, 1.13, .40, .28, 1);
     box(curX, 1.51, 0, .14, .11, 2.34, C.dark);
-    flangeMotor('z', curX, 1.56, curZ + .03, .44, .28, 1);
+    box(curX, 1.53, curZ, .31, .25, .32, C.accent);
 
     cylinder('y', curX, 1.06, curZ, .068, .88, 16, C.dark);
     cylinder('y', curX, .76, curZ, .10, .16, 16, C.accentLight);
@@ -5404,10 +5337,8 @@ if(motion){
     box(0, gantryY, -.83, 2.42, .10, .12, C.frameLight);
     box(-1.25, gantryY, -.83, .15, .20, .16, C.dark);
     box(1.25, gantryY, -.83, .15, .20, .16, C.dark);
-    // Z-axis motor at the frame upright and the moving X-axis motor on the tool carriage.
-    flangeMotor('x', 1.34, .34, -.83, .40, .27, 1);
     box(headX, gantryY - .01, -.39, .30, .25, .92, C.dark);
-    flangeMotor('z', headX, gantryY + .02, .06, .40, .27, 1);
+    box(headX, gantryY + .02, -.02, .23, .20, .24, C.accent);
     cylinder('y', headX, gantryY - .18, .12, .085, .16, 16, C.frameLight);
     cylinder('y', headX, gantryY - .39, .12, .043, .58, 14, C.dark);
     cylinder('y', headX, gantryY - .69, .12, .052, .07, 14, C.ink);
