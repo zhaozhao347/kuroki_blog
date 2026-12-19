@@ -2,10 +2,10 @@
 title: 步进电机：从原理到简单应用
 date: 2026-12-18
 summary: 一份交互式 HTML 演示，覆盖控制链、57CM26 爆炸拆解、参数与细分、三类设备 WebGL 模型及选型边界。
-link: /stepper-motor/
+link: /project/ppt/
 ---
 
-[打开《步进电机：从原理到简单应用》交互式 HTML 演示](/stepper-motor/)
+[打开《步进电机：从原理到简单应用》交互式 HTML 演示](/project/ppt/)
 
 这份演示稿采用单文件 HTML，包含：
 
